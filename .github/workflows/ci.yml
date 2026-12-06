@@ -35,15 +35,28 @@ jobs:
       - name: Validate plugin header and readme.txt
         run: |
           php -r '
-          $slug = basename(getcwd());
-          $main = $slug . ".php";
-          if (!is_file($main)) { fwrite(STDERR, "Missing main file: $main\n"); exit(1); }
+          $mains = [];
+          foreach (glob("*.php") ?: [] as $f) {
+              $head = substr((string) file_get_contents($f), 0, 8192);
+              if (preg_match("/^\s*\*?\s*Plugin Name:/mi", $head)) {
+                  $mains[] = $f;
+              }
+          }
+          if (count($mains) !== 1) {
+              fwrite(STDERR, "Expected exactly 1 root plugin file with Plugin Name header, found: " . implode(", ", $mains) . "\n");
+              exit(1);
+          }
+          $main = $mains[0];
+          $slug = pathinfo($main, PATHINFO_FILENAME);
           $head = substr((string) file_get_contents($main), 0, 8192);
-          foreach (["Plugin Name:", "Version:", "Requires PHP:", "License:"] as $req) {
+          foreach (["Plugin Name:", "Version:", "Requires PHP:", "License:", "Text Domain:"] as $req) {
               if (stripos($head, $req) === false) { fwrite(STDERR, "Missing header $req in $main\n"); exit(1); }
           }
           preg_match("/Version:\s*([^\r\n]+)/i", $head, $mv);
           $ver = trim($mv[1] ?? "");
+          preg_match("/Text Domain:\s*([^\r\n]+)/i", $head, $mt);
+          $td = trim($mt[1] ?? "");
+          if ($td !== $slug) { fwrite(STDERR, "Text Domain ($td) != slug ($slug)\n"); exit(1); }
           if (!is_file("readme.txt")) { fwrite(STDERR, "Missing readme.txt\n"); exit(1); }
           $rt = (string) file_get_contents("readme.txt");
           preg_match("/Stable tag:\s*([^\r\n]+)/i", $rt, $ms);

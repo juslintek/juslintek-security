@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 
-namespace Gratis\Security;
+namespace Juslintek\Security;
 
 defined('ABSPATH') || exit;
 
@@ -12,7 +12,7 @@ final class EventMonitor {
     public const EVENTS_FILE = 'fim-events.jsonl';
     public const DETECTIONS_FILE = 'fim-detections.jsonl';
     public const STATE_FILE = 'fim-trail-state.json';
-    public const CRON_HOOK = 'gratis_security_fim_trail_cron';
+    public const CRON_HOOK = 'juslintek_security_fim_trail_cron';
     public const MAX_DETECTIONS = 2000;
     public const MAX_BYTES_PER_TRAIL = 2097152;
     public const DEDUP_WINDOW_SECONDS = 60;
@@ -25,12 +25,13 @@ final class EventMonitor {
     public static function discover_log_sources(?string $override_storage_dir = null): array {
         $candidates = [];
 
-        $unit_path = '/etc/systemd/system/gratis-fim.service';
-        if (@is_readable($unit_path)) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
-            $unit_raw = (string) @file_get_contents($unit_path); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Low-level local filesystem/OS security operation.
-            $parsed   = ServerInspector::analyze_systemd_unit($unit_raw, '');
-            if (!empty($parsed['log_path'])) {
-                $candidates[] = ['path' => (string) $parsed['log_path'], 'type' => 'inotify'];
+        foreach (['/etc/systemd/system/juslintek-fim.service', '/etc/systemd/system/gratis-fim.service'] as $unit_path) {
+            if (@is_readable($unit_path)) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
+                $unit_raw = (string) @file_get_contents($unit_path); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Low-level local filesystem/OS security operation.
+                $parsed   = ServerInspector::analyze_systemd_unit($unit_raw, '');
+                if (!empty($parsed['log_path'])) {
+                    $candidates[] = ['path' => (string) $parsed['log_path'], 'type' => 'inotify'];
+                }
             }
         }
 
@@ -38,14 +39,15 @@ final class EventMonitor {
         if ('' !== $storage_dir) {
             $norm_storage = rtrim(str_replace('\\', '/', $storage_dir), '/');
             $candidates[] = ['path' => $norm_storage . '/' . self::EVENTS_FILE, 'type' => 'inotify'];
-            if (1 === preg_match('#^(.*)/sites/\d+/gratis-security/?$#', $norm_storage, $site_m)) {
-                $candidates[] = ['path' => rtrim($site_m[1], '/') . '/gratis-security/' . self::EVENTS_FILE, 'type' => 'inotify'];
+            if (1 === preg_match('#^(.*)/sites/\d+/(?:juslintek|gratis)-security/?$#', $norm_storage, $site_m)) {
+                $candidates[] = ['path' => rtrim($site_m[1], '/') . '/' . FileIntegrity::STORAGE_DIR . '/' . self::EVENTS_FILE, 'type' => 'inotify'];
             }
         }
 
         $candidates[] = ['path' => FileIntegrity::EVENTS_LOG_DEFAULT, 'type' => 'inotify'];
 
         $root_dir = FileIntegrity::get_project_root();
+        $candidates[] = ['path' => dirname($root_dir, 2) . '/shared/juslintek-fim.jsonl', 'type' => 'inotify'];
         $candidates[] = ['path' => dirname($root_dir, 2) . '/shared/gratis-fim.jsonl', 'type' => 'inotify'];
 
         $audit_log = '/var/log/audit/audit.log';
@@ -94,7 +96,7 @@ final class EventMonitor {
 
         if ('auditd' === $source_type) {
             $web_dir  = ServerInspector::get_web_dir();
-            $has_key  = str_contains($raw, 'gratis_fim');
+            $has_key  = str_contains($raw, 'juslintek_fim') || str_contains($raw, 'gratis_fim');
             $has_path = str_contains($raw, 'type=PATH') && (
                 ('' !== $web_dir && str_contains($raw, $web_dir))
                 || (null !== $project_root && '' !== $project_root && str_contains($raw, $project_root))
@@ -174,7 +176,8 @@ final class EventMonitor {
         }
 
         if (
-            str_contains($norm, 'gratis-security/')
+            str_contains($norm, 'juslintek-security/')
+            || str_contains($norm, 'gratis-security/')
             || str_contains($norm, '/cache/')
             || str_starts_with($norm, 'web/app/cache/')
             || str_starts_with($norm, 'wp-content/cache/')
@@ -185,6 +188,8 @@ final class EventMonitor {
             || str_contains($norm, 'ewww/')
             || str_contains($norm, 'web/app/logs/')
             || str_contains($norm, 'wp-content/logs/')
+            || str_contains($norm, 'juslintek-cache-logs/')
+            || str_contains($norm, 'juslintek-traces/')
             || str_contains($norm, 'vlt-cache-logs/')
             || str_contains($norm, 'vlt-traces/')
             || str_contains($norm, '/.git/')

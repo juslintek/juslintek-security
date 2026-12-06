@@ -1,5 +1,9 @@
 <?php declare(strict_types=1);
 
+if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
+    exit;
+}
+
 PHP_SAPI === 'cli' || exit(1);
 
 error_reporting(E_ALL); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.prevent_path_disclosure_error_reporting,WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_error_reporting -- Standalone CLI test fixture/stub.
@@ -12,11 +16,11 @@ set_error_handler(static function (int $severity, string $message, string $file,
     throw new \ErrorException($message, 0, $severity, $file, $line);
 });
 
-$tmp_root    = sys_get_temp_dir() . '/gratis_sec_admin_' . bin2hex(random_bytes(4));
+$tmp_root    = sys_get_temp_dir() . '/juslintek_sec_admin_' . bin2hex(random_bytes(4));
 $tmp_web     = $tmp_root . '/web';
 $tmp_wp      = $tmp_web . '/wp';
 $tmp_uploads = $tmp_web . '/app/uploads';
-$tmp_storage = $tmp_uploads . '/gratis-security';
+$tmp_storage = $tmp_uploads . '/juslintek-security';
 
 @mkdir($tmp_wp . '/wp-includes', 0755, true); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Standalone CLI test fixture/stub.
 @mkdir($tmp_uploads, 0755, true); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Standalone CLI test fixture/stub.
@@ -26,8 +30,9 @@ $tmp_storage = $tmp_uploads . '/gratis-security';
 define('ABSPATH', $tmp_wp . '/');
 define('WP_CONTENT_DIR', $tmp_web . '/app');
 
-$GLOBALS['gratis_test_options'] = [];
-$GLOBALS['gratis_test_crons']   = [];
+$GLOBALS['juslintek_test_options'] = [];
+$GLOBALS['juslintek_test_crons']   = [];
+$GLOBALS['juslintek_test_widgets'] = [];
 
 if (!function_exists('__')) {
     function __(string $text, string $domain = 'default'): string { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Standalone CLI test fixture/stub.
@@ -106,7 +111,7 @@ if (!function_exists('wp_mkdir_p')) {
 }
 if (!function_exists('wp_next_scheduled')) {
     function wp_next_scheduled(string $hook): int|false {
-        return $GLOBALS['gratis_test_crons'][$hook] ?? false;
+        return $GLOBALS['juslintek_test_crons'][$hook] ?? false;
     }
 }
 if (!function_exists('current_user_can')) {
@@ -116,18 +121,18 @@ if (!function_exists('current_user_can')) {
 }
 if (!function_exists('get_option')) {
     function get_option(string $option, mixed $default_value = false): mixed {
-        return $GLOBALS['gratis_test_options'][$option] ?? $default_value;
+        return $GLOBALS['juslintek_test_options'][$option] ?? $default_value;
     }
 }
 if (!function_exists('update_option')) {
     function update_option(string $option, mixed $value): bool {
-        $GLOBALS['gratis_test_options'][$option] = $value;
+        $GLOBALS['juslintek_test_options'][$option] = $value;
         return true;
     }
 }
 if (!function_exists('delete_option')) {
     function delete_option(string $option): bool {
-        unset($GLOBALS['gratis_test_options'][$option]);
+        unset($GLOBALS['juslintek_test_options'][$option]);
         return true;
     }
 }
@@ -212,7 +217,7 @@ if (!function_exists('wp_nonce_field')) {
 }
 if (!function_exists('get_bloginfo')) {
     function get_bloginfo(string $show = '', string $filter = 'raw'): string { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Standalone CLI test fixture/stub.
-        return 'version' === $show ? '6.7.1' : 'Gratis Test';
+        return 'version' === $show ? '6.7.1' : 'Juslintek Test';
     }
 }
 if (!function_exists('is_ssl')) {
@@ -244,12 +249,47 @@ if (!function_exists('wp_die')) {
         throw new \RuntimeException('wp_die: ' . esc_html($message));
     }
 }
+if (!function_exists('wp_add_dashboard_widget')) {
+    function wp_add_dashboard_widget(string $widget_id, string $widget_name, callable $callback): void {
+        $GLOBALS['juslintek_test_widgets'][$widget_id] = [
+            'name'     => $widget_name,
+            'callback' => $callback,
+        ];
+    }
+}
+if (!function_exists('wp_enqueue_style')) {
+    function wp_enqueue_style(string $handle, string $src = '', array $deps = [], string|bool|null $ver = false, string $media = 'all'): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Standalone CLI test fixture/stub.
+    }
+}
+if (!function_exists('wp_register_script')) {
+    function wp_register_script(string $handle, string|false $src, array $deps = [], string|bool|null $ver = false, array|bool $args = []): bool { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Standalone CLI test fixture/stub.
+        return true;
+    }
+}
+if (!function_exists('wp_enqueue_script')) {
+    function wp_enqueue_script(string $handle, string $src = '', array $deps = [], string|bool|null $ver = false, array|bool $args = []): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Standalone CLI test fixture/stub.
+    }
+}
+if (!function_exists('wp_add_inline_script')) {
+    function wp_add_inline_script(string $handle, string $data, string $position = 'after'): bool { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Standalone CLI test fixture/stub.
+        return true;
+    }
+}
+if (!function_exists('wp_print_inline_script_tag')) {
+    function wp_print_inline_script_tag(string $data, array $attributes = []): void { // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- Standalone CLI test fixture/stub.
+        echo "<script>\n" . $data . "\n</script>\n"; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Standalone CLI test fixture/stub echoing script body for DOM/XSS checks.
+    }
+}
 
 require_once dirname(__DIR__) . '/autoload.php';
 
-use Gratis\Security\EventMonitor;
-use Gratis\Security\RequestGuard;
-use Gratis\Security\Settings;
+use Juslintek\Security\Admin\DashboardWidget;
+use Juslintek\Security\EventMonitor;
+use Juslintek\Security\FileIntegrity;
+use Juslintek\Security\RequestGuard;
+use Juslintek\Security\Settings;
+use Juslintek\Security\ThreatIntel;
+use Juslintek\Security\VulnerabilityScanner;
 
 function rm_rf(string $dir): void {
     if (!is_dir($dir)) {
@@ -316,16 +356,93 @@ try {
     }
     file_put_contents($tmp_storage . '/' . RequestGuard::LOG_FILE, implode("\n", $req_lines) . "\n"); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Standalone CLI test fixture/stub.
 
+    // Seed sample news items before rendering WizardTab and DashboardWidget.
+    $sample_wp_news_title   = 'WP Security 6.7.2 Advisory';
+    $sample_cisa_news_title = 'CISA Advisory AA26-337B';
+    $wp_news_res = ThreatIntel::fetch_wp_security_news(
+        $tmp_storage,
+        '<rss><channel><item><title>' . $sample_wp_news_title . '</title><link>https://wordpress.org/news/2026/sec-672</link><pubDate>Thu, 03 Dec 2026 11:00:00 +0000</pubDate><description>Update immediately.</description></item></channel></rss>'
+    );
+    assert($wp_news_res['ok'] === true);
+
+    $composer_news_res = ThreatIntel::fetch_php_composer_advisories(
+        $tmp_storage,
+        FileIntegrity::simd_encode([
+            [
+                'ghsa_id'         => 'GHSA-admin-0001',
+                'cve_id'          => 'CVE-2026-7777',
+                'severity'        => 'high',
+                'summary'         => 'Sample Composer PHP security advisory',
+                'html_url'        => 'https://github.com/advisories/GHSA-admin-0001',
+                'published_at'    => '2026-12-03T10:30:00Z',
+                'vulnerabilities' => [['package' => ['name' => 'vendor/demo']]],
+            ],
+        ])
+    );
+    assert($composer_news_res['ok'] === true);
+
+    $cisa_news_res = ThreatIntel::fetch_cisa_advisories(
+        $tmp_storage,
+        '<rss><channel><item><title>' . $sample_cisa_news_title . '</title><link>https://www.cisa.gov/news-events/alerts/2026/12/03/aa26-337b</link><pubDate>Thu, 03 Dec 2026 09:30:00 +0000</pubDate><description>Active exploit warning.</description></item></channel></rss>'
+    );
+    assert($cisa_news_res['ok'] === true);
+
     // Verify all 8 tabs render cleanly with zero warnings/notices and zero innerHTML.
     $tab_expectations = [
-        'wizard'   => ['gs-wiz-run-btn', 'gs-wiz-waf-mode', 'gs-code-head'],
-        'fim'      => ['gratis-scan-btn', 'gratis-baseline-btn'],
-        'malware'  => ['gs-malware-quick-btn', 'gs-malware-deep-btn', 'gs-quarantine-body'],
-        'requests' => ['gs-requests-body', 'gs-requests-pager', 'Puslapis 1 iš 2 (viso 30)'],
-        'blocks'   => ['gs-requests-body', 'gs-requests-pager', 'Puslapis 1 iš 2 (viso 30)'],
-        'feeds'    => ['gs-feeds-update-btn', 'signature_feed_url'],
-        'server'   => ['gratis-detections-body', 'gratis-det-pager', 'gratis-logs-body', 'gs-code-head', 'Puslapis 1 iš 2 (viso 30)'],
-        'general'  => ['waf_mode', 'auto_ban_enabled'],
+        'wizard'   => [
+            'gs-wiz-run-btn',
+            'gs-wiz-waf-mode',
+            'gs-code-head',
+            'gs-advisor-card',
+            'gs-advisor-verdict-badge',
+            'gs-advisor-refresh-btn',
+            'gs-news-card',
+            'gs-news-list',
+            'gs-news-refresh-btn',
+            'gs-advisor-good-list',
+            'gs-advisor-improve-list',
+        ],
+        'fim'      => ['juslintek-scan-btn', 'juslintek-baseline-btn'],
+        'malware'  => [
+            'gs-malware-quick-btn',
+            'gs-malware-deep-btn',
+            'gs-quarantine-body',
+            'gs-yara-card',
+            'gs-yara-status-badge',
+            'gs-daemon-card',
+            'gs-daemon-state-badge',
+            'gs-daemon-start-btn',
+            'gs-daemon-stop-btn',
+            'gs-daemon-stop-disable-btn',
+            'gs-daemon-enable-auto-btn',
+            'gs-daemon-scan-now-btn',
+            'gs-daemon-refresh-btn',
+            'gs-daemon-save-limits-btn',
+            'gs-cve-card',
+            'gs-cve-scan-btn',
+            'gs-daemon-live-box',
+            'gs-daemon-live-phase',
+            'gs-daemon-live-file',
+            'gs-daemon-live-findings',
+            'Pure-PHP Signatures',
+        ],
+        'requests' => ['gs-requests-body', 'gs-requests-pager', 'Page 1 of 2 (30 total)'],
+        'blocks'   => ['gs-requests-body', 'gs-requests-pager', 'Page 1 of 2 (30 total)'],
+        'feeds'    => [
+            'gs-feeds-update-btn',
+            'signature_feed_url',
+            'gs-intel-sync-btn',
+            'gs-shodan-ip-input',
+            'gs-shodan-lookup-btn',
+            'gs-kev-list',
+            'gs-wpnews-list',
+            'gs-darknet-list',
+            'gs-feed-sync-public-ips',
+            'gs-feed-use-yara-forge',
+            'gs-intelowl-url',
+        ],
+        'server'   => ['juslintek-detections-body', 'juslintek-det-pager', 'juslintek-logs-body', 'gs-code-head', 'Page 1 of 2 (30 total)'],
+        'general'  => ['waf_mode', 'auto_ban_enabled', 'verify_wporg_plugins', 'use_yara', 'cve_auto_scan', 'scanner_mode', 'daemon_autostart', 'daemon_cpu_limit_pct', 'daemon_memory_limit_mb', 'daemon_interval_sec', 'daemon_allow_loopback', 'ai_provider', 'ai_endpoint', 'ai_model'],
     ];
 
     foreach ($tab_expectations as $tab_name => $markers) {
@@ -353,10 +470,63 @@ try {
     ob_start();
     Settings::render_page();
     $srv_html = (string) ob_get_clean();
-    assert(str_contains($srv_html, '<button type="button" id="gratis-det-next" class="button button-small">'), 'Detections pagination next button should be enabled for 30 entries.');
+    assert(str_contains($srv_html, '<button type="button" id="juslintek-det-next" class="button button-small">'), 'Detections pagination next button should be enabled for 30 entries.');
+
+    // Seed a sample CVE vulnerability report and verify MalwareTab renders it cleanly without notices or innerHTML.
+    // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Standalone CLI test fixture/stub.
+    file_put_contents(
+        $tmp_storage . '/' . VulnerabilityScanner::REPORT_FILE,
+        FileIntegrity::simd_encode([
+            'wp_version' => '6.7.1',
+            'checked'    => ['core' => 1, 'plugins' => 2, 'themes' => 1],
+            'counts'     => ['total' => 2, 'critical' => 1, 'high' => 1, 'medium' => 0, 'low' => 0],
+            'scanned_at' => '2026-12-03T12:00:00+00:00',
+            'duration'   => 0.12,
+            'findings'   => [
+                [
+                    'type'              => 'plugin',
+                    'slug'              => 'demo-plugin',
+                    'component'         => 'Demo Plugin',
+                    'installed_version' => '2.0.5',
+                    'name'              => 'Demo Plugin Arbitrary Code Execution',
+                    'cve'               => 'CVE-2026-0001',
+                    'severity'          => 'critical',
+                    'fixed_in'          => '2.1.0',
+                    'unfixed'           => false,
+                    'cisa_kev'          => true,
+                    'link'              => 'https://www.cve.org/CVERecord?id=CVE-2026-0001',
+                ],
+                [
+                    'type'              => 'core',
+                    'slug'              => 'wordpress',
+                    'component'         => 'WordPress Core',
+                    'installed_version' => '6.7.1',
+                    'name'              => 'Core Unpatched Test Issue',
+                    'cve'               => 'CVE-2026-0002',
+                    'severity'          => 'high',
+                    'fixed_in'          => '',
+                    'unfixed'           => true,
+                    'link'              => '',
+                ],
+            ],
+        ])
+    );
+
+    $_GET['tab'] = 'malware';
+    ob_start();
+    Settings::render_page();
+    $cve_mw_html = (string) ob_get_clean();
+    assert('' !== trim($cve_mw_html));
+    assert(!str_contains($cve_mw_html, 'innerHTML'), 'Seeded CVE malware tab contains forbidden innerHTML.');
+    assert(str_contains($cve_mw_html, 'CVE-2026-0001'));
+    assert(str_contains($cve_mw_html, 'CISA KEV'));
+    assert(str_contains($cve_mw_html, 'Demo Plugin'));
+    assert(str_contains($cve_mw_html, '2.1.0'));
+    assert(str_contains($cve_mw_html, 'CVE-2026-0002'));
+    assert(str_contains($cve_mw_html, 'Unpatched'));
 
     // Test Settings::sanitize() preserves feed and wizard keys when saving General settings.
-    $GLOBALS['gratis_test_options'][Settings::OPTION] = [
+    $GLOBALS['juslintek_test_options'][Settings::OPTION] = [
         'signature_feed_url'   => 'https://feeds.example/sigs.json',
         'signature_feed_token' => 'secret123',
         'ip_feed_url'          => 'https://feeds.example/ips.txt',
@@ -391,10 +561,114 @@ try {
     assert($sanitized_general['waf_mode'] === 'monitor');
     assert($sanitized_general['waf_enabled'] === 0);
     assert($sanitized_general['auto_ban_enabled'] === 0);
+    assert($sanitized_general['verify_wporg_plugins'] === 0);
+    assert($sanitized_general['use_yara'] === 0);
+    assert($sanitized_general['cve_auto_scan'] === 0);
     assert($sanitized_general['signature_feed_url'] === 'https://feeds.example/sigs.json');
     assert($sanitized_general['signature_feed_token'] === 'secret123');
     assert($sanitized_general['ip_feed_url'] === 'https://feeds.example/ips.txt');
     assert($sanitized_general['wizard_completed_at'] === '2026-11-23T00:00:00+00:00');
+
+    // Verify _general_form enables verify_wporg_plugins, use_yara, and cve_auto_scan when checked.
+    $sanitized_general_on = Settings::sanitize([
+        '_general_form'          => '1',
+        'waf_mode'               => 'block',
+        'verify_wporg_plugins'   => '1',
+        'use_yara'               => '1',
+        'cve_auto_scan'          => '1',
+        'scanner_mode'           => 'process',
+        'daemon_autostart'       => '1',
+        'daemon_allow_loopback'  => '1',
+        'daemon_cpu_limit_pct'   => '99',
+        'daemon_memory_limit_mb' => '10',
+        'daemon_interval_sec'    => '5',
+    ]);
+    assert($sanitized_general_on['verify_wporg_plugins'] === 1);
+    assert($sanitized_general_on['use_yara'] === 1);
+    assert($sanitized_general_on['cve_auto_scan'] === 1);
+    assert($sanitized_general_on['scanner_mode'] === 'process');
+    assert($sanitized_general_on['daemon_autostart'] === 1);
+    assert($sanitized_general_on['daemon_allow_loopback'] === 1);
+    assert($sanitized_general_on['daemon_cpu_limit_pct'] === 80);
+    assert($sanitized_general_on['daemon_memory_limit_mb'] === 32);
+    assert($sanitized_general_on['daemon_interval_sec'] === 60);
+
+    // Verify disabling daemon_autostart from 1 -> 0 writes STOP_FILE cleanly.
+    $GLOBALS['juslintek_test_options'][Settings::OPTION]['daemon_autostart'] = 1;
+    $stop_file = $tmp_storage . '/' . \Juslintek\Security\ScannerDaemon::STOP_FILE;
+    if (file_exists($stop_file)) {
+        unlink($stop_file); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Standalone CLI test fixture/stub.
+    }
+    $sanitized_disable_auto = Settings::sanitize([
+        '_general_form' => '1',
+        'scanner_mode'  => 'cron',
+    ]);
+    assert($sanitized_disable_auto['daemon_autostart'] === 0);
+    assert(file_exists($stop_file), 'Disabling daemon_autostart should write daemon-stop signal file.');
+
+    // Verify IntelOwl HTTPS enforcement and feed toggles in Settings::sanitize().
+    $sanitized_intel_bad = Settings::sanitize([
+        '_feeds_form'          => '1',
+        'intelowl_url'         => 'http://intelowl.example',
+        'sync_public_ip_feeds' => '0',
+        'use_yara_forge'       => '0',
+    ]);
+    assert($sanitized_intel_bad['intelowl_url'] === '', 'Insecure http:// intelowl_url must be rejected.');
+    assert($sanitized_intel_bad['sync_public_ip_feeds'] === 0);
+    assert($sanitized_intel_bad['use_yara_forge'] === 0);
+
+    $sanitized_intel_ok = Settings::sanitize([
+        '_feeds_form'          => '1',
+        'intelowl_url'         => 'https://intelowl.example/api',
+        'sync_public_ip_feeds' => '1',
+        'use_yara_forge'       => '1',
+    ]);
+    assert($sanitized_intel_ok['intelowl_url'] === 'https://intelowl.example/api');
+    assert($sanitized_intel_ok['sync_public_ip_feeds'] === 1);
+    assert($sanitized_intel_ok['use_yara_forge'] === 1);
+
+    // Verify DashboardWidget registration and rendering with seeded news stream.
+    DashboardWidget::register();
+    assert(isset($GLOBALS['juslintek_test_widgets']['juslintek_security_dashboard_widget']), 'DashboardWidget::register() must register juslintek_security_dashboard_widget.');
+
+    ob_start();
+    DashboardWidget::render();
+    $dw_html = (string) ob_get_clean();
+    assert('' !== trim($dw_html), 'DashboardWidget::render() returned empty HTML.');
+    assert(!str_contains($dw_html, 'innerHTML'), 'DashboardWidget::render() contains forbidden innerHTML.');
+    assert(str_contains($dw_html, 'gs-dashboard-widget'));
+    assert(str_contains($dw_html, 'gs-dw-news-item'));
+    assert(str_contains($dw_html, $sample_wp_news_title));
+    assert(str_contains($dw_html, $sample_cisa_news_title));
+
+    // Verify Settings::sanitize() AI endpoint validation rules.
+    $sanitized_ai_bad = Settings::sanitize([
+        '_general_form' => '1',
+        'ai_provider'   => 'openai',
+        'ai_endpoint'   => 'http://insecure.example/v1',
+    ]);
+    assert($sanitized_ai_bad['ai_provider'] === 'openai');
+    assert($sanitized_ai_bad['ai_endpoint'] === '', 'Non-HTTPS OpenAI endpoint must be rejected.');
+
+    $sanitized_ai_ollama = Settings::sanitize([
+        '_general_form' => '1',
+        'ai_provider'   => 'ollama',
+        'ai_endpoint'   => 'http://localhost:11434',
+        'ai_model'      => 'llama3.2',
+    ]);
+    assert($sanitized_ai_ollama['ai_provider'] === 'ollama');
+    assert($sanitized_ai_ollama['ai_endpoint'] === 'http://localhost:11434');
+    assert($sanitized_ai_ollama['ai_model'] === 'llama3.2');
+
+    $sanitized_ai_openai = Settings::sanitize([
+        '_general_form' => '1',
+        'ai_provider'   => 'openai',
+        'ai_endpoint'   => 'https://api.example/v1',
+        'ai_model'      => 'gpt-4o-mini',
+    ]);
+    assert($sanitized_ai_openai['ai_provider'] === 'openai');
+    assert($sanitized_ai_openai['ai_endpoint'] === 'https://api.example/v1');
+    assert($sanitized_ai_openai['ai_model'] === 'gpt-4o-mini');
 
     echo "ALL CHECKS PASSED (admin render 8 tabs + pagination + Settings::sanitize)\n";
 } finally {

@@ -1,12 +1,16 @@
 <?php declare(strict_types=1);
 
+if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
+    exit;
+}
+
 PHP_SAPI === 'cli' || exit(1);
 
-$tmp_root = sys_get_temp_dir() . '/gratis_sec_test_' . bin2hex(random_bytes(4));
+$tmp_root = sys_get_temp_dir() . '/juslintek_sec_test_' . bin2hex(random_bytes(4));
 $tmp_web  = $tmp_root . '/web';
 $tmp_wp   = $tmp_web . '/wp';
 $tmp_uploads = $tmp_web . '/app/uploads';
-$tmp_storage = $tmp_uploads . '/gratis-security';
+$tmp_storage = $tmp_uploads . '/juslintek-security';
 
 @mkdir($tmp_wp . '/wp-includes', 0755, true); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Standalone CLI test fixture/stub.
 @mkdir($tmp_uploads, 0755, true); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Standalone CLI test fixture/stub.
@@ -40,9 +44,9 @@ if (!function_exists('__')) {
 
 require_once dirname(__DIR__) . '/autoload.php';
 
-use Gratis\Security\EventMonitor;
-use Gratis\Security\FileIntegrity;
-use Gratis\Security\ServerInspector;
+use Juslintek\Security\EventMonitor;
+use Juslintek\Security\FileIntegrity;
+use Juslintek\Security\ServerInspector;
 
 function rm_rf(string $dir): void {
     if (!is_dir($dir)) {
@@ -91,7 +95,7 @@ try {
 
     // 2. ServerInspector::analyze_systemd_unit()
     $expected_web = '/var/www/12fa/deploy/current/web';
-    $valid_unit = "[Unit]\nDescription=Gratis\n[Service]\nUser=www-data\nGroup=www-data\n"
+    $valid_unit = "[Unit]\nDescription=Juslintek Security\n[Service]\nUser=www-data\nGroup=www-data\n"
         . "ExecStart=/usr/bin/inotifywait -m -r -e close_write \\\n"
         . "    --timefmt '%%Y-%%m-%%dT%%H:%%M:%%S%%z' \\\n"
         . "    --format '{\"time\":\"%%T\",\"event\":\"%%e\",\"file\":\"%%w%%f\"}' \\\n"
@@ -124,7 +128,7 @@ try {
     assert($u_stale['valid'] === false);
 
     // 3. ServerInspector::analyze_audit_rules()
-    $modern_rules = "-a always,exit -F arch=b64 -F dir=/var/www/12fa/deploy/current/web -F perm=wa -F key=gratis_fim\n";
+    $modern_rules = "-a always,exit -F arch=b64 -F dir=/var/www/12fa/deploy/current/web -F perm=wa -F key=juslintek_fim\n";
     $a_mod = ServerInspector::analyze_audit_rules($modern_rules, $expected_web);
     assert($a_mod['has_rule'] === true);
     assert($a_mod['is_modern_syscall'] === true);
@@ -132,7 +136,7 @@ try {
     assert($a_mod['matches_path'] === true);
     assert(empty($a_mod['issues']));
 
-    $legacy_rules = "-w /var/www/12fa/deploy/current/web -p wa -k gratis_fim\n";
+    $legacy_rules = "-w /var/www/12fa/deploy/current/web -p wa -k juslintek_fim\n";
     $a_leg = ServerInspector::analyze_audit_rules($legacy_rules, $expected_web);
     assert($a_leg['has_rule'] === true);
     assert($a_leg['is_legacy_watch'] === true);
@@ -154,13 +158,13 @@ try {
         'paths'   => [
             'web_dir'        => '/var/www/site/web',
             'wp_path'        => '/var/www/site/web/wp',
-            'storage_dir'    => '/var/www/site/web/app/uploads/gratis-security',
+            'storage_dir'    => '/var/www/site/web/app/uploads/juslintek-security',
             'symlink_deploy' => ['is_symlink' => true, 'symlink_path' => '/var/www/site/current', 'resolved_path' => '/var/www/site/releases/1'],
             'event_log'      => ['readable' => false],
         ],
         'services' => [
-            'auditd'     => ['status' => 'missing', 'summary' => 'missing', 'kernel_rules_analysis' => null, 'rules_file_analysis' => null],
-            'gratis_fim' => ['status' => 'missing', 'summary' => 'missing'],
+            'auditd'        => ['status' => 'missing', 'summary' => 'missing', 'kernel_rules_analysis' => null, 'rules_file_analysis' => null],
+            'juslintek_fim' => ['status' => 'missing', 'summary' => 'missing'],
         ],
         'cron' => ['system_cron_found' => false, 'wp_cron_trail' => false, 'summary' => 'none'],
     ];
@@ -179,12 +183,12 @@ try {
     assert(str_contains($rec_php['inotify'], 'touch '));
     assert(str_contains($rec_php['inotify'], 'chown '));
     assert(!str_contains($rec_php['inotify'], 'install -o'));
-    assert(str_contains($rec_php['cron'], 'sudo tee /etc/cron.d/gratis-security'));
-    assert(str_contains($rec_php['cron'], 'sudo chmod 644 /etc/cron.d/gratis-security'));
+    assert(str_contains($rec_php['cron'], 'sudo tee /etc/cron.d/juslintek-security'));
+    assert(str_contains($rec_php['cron'], 'sudo chmod 644 /etc/cron.d/juslintek-security'));
 
     $rec_root = ServerInspector::build_recommendations($base_inspection, 'root');
     assert(str_contains($rec_root['service'], 'User=root'));
-    assert(str_contains($rec_root['service'], '/var/log/gratis-fim.jsonl'));
+    assert(str_contains($rec_root['service'], '/var/log/juslintek-fim.jsonl'));
 
     // ProtectHome=yes must be omitted when path starts with /home/
     $home_inspection = $base_inspection;
@@ -265,9 +269,9 @@ try {
     assert(EventMonitor::is_ignored_path('web/app/logs/debug.log') === true);
 
     // Multisite storage log discovery fallback
-    $ms_sources = EventMonitor::discover_log_sources($tmp_uploads . '/sites/3/gratis-security');
+    $ms_sources = EventMonitor::discover_log_sources($tmp_uploads . '/sites/3/juslintek-security');
     $ms_paths   = array_column($ms_sources, 'path');
-    assert(in_array($tmp_uploads . '/gratis-security/fim-events.jsonl', $ms_paths, true));
+    assert(in_array($tmp_uploads . '/juslintek-security/fim-events.jsonl', $ms_paths, true));
 
     $trail1 = EventMonitor::trail([$log_file], $tmp_storage, $tmp_root);
     assert($trail1['sources_checked'] === 1);
@@ -402,28 +406,28 @@ try {
     $check_ids = array_column($insp['checks'], 'id');
     assert(in_array('wp_cli', $check_ids, true));
 
-    // 6. Multisite subsite build_recommendations() resolves canonical shared uploads/gratis-security/fim-events.jsonl
+    // 6. Multisite subsite build_recommendations() resolves canonical shared uploads/juslintek-security/fim-events.jsonl
     $ms_inspection = $base_inspection;
-    $ms_inspection['paths']['storage_dir'] = '/var/www/12fa/deploy/shared/uploads/sites/3/gratis-security';
+    $ms_inspection['paths']['storage_dir'] = '/var/www/12fa/deploy/shared/uploads/sites/3/juslintek-security';
     $rec_ms = ServerInspector::build_recommendations($ms_inspection, 'php');
-    assert($rec_ms['log_path'] === '/var/www/12fa/deploy/shared/uploads/gratis-security/fim-events.jsonl');
-    assert(str_contains($rec_ms['service'], 'StandardOutput=append:/var/www/12fa/deploy/shared/uploads/gratis-security/fim-events.jsonl'));
-    assert(str_contains($rec_ms['service'], 'ReadWritePaths=/var/www/12fa/deploy/shared/uploads/gratis-security'));
+    assert($rec_ms['log_path'] === '/var/www/12fa/deploy/shared/uploads/juslintek-security/fim-events.jsonl');
+    assert(str_contains($rec_ms['service'], 'StandardOutput=append:/var/www/12fa/deploy/shared/uploads/juslintek-security/fim-events.jsonl'));
+    assert(str_contains($rec_ms['service'], 'ReadWritePaths=/var/www/12fa/deploy/shared/uploads/juslintek-security'));
 
     // 7. save_probe_snapshot() / load_probe_snapshot() round-trip + multisite network fallback + expiry
-    $probe_subsite_3 = $tmp_uploads . '/sites/3/gratis-security';
-    $probe_subsite_7 = $tmp_uploads . '/sites/7/gratis-security';
-    $probe_network   = $tmp_uploads . '/gratis-security';
+    $probe_subsite_3 = $tmp_uploads . '/sites/3/juslintek-security';
+    $probe_subsite_7 = $tmp_uploads . '/sites/7/juslintek-security';
+    $probe_network   = $tmp_uploads . '/juslintek-security';
     @mkdir($probe_subsite_3, 0755, true); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Standalone CLI test fixture/stub.
     @mkdir($probe_subsite_7, 0755, true); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Standalone CLI test fixture/stub.
 
     @unlink($probe_network . '/' . ServerInspector::PROBE_SNAPSHOT_FILE); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- Standalone CLI test fixture/stub.
 
     $snap_payload = [
-        'timestamp'  => time() - 30,
-        'auditd'     => ['status' => 'ok', 'active' => true, 'service_state' => 'active', 'dbus_denied' => false],
-        'gratis_fim' => ['status' => 'ok', 'load_state' => 'loaded', 'active_state' => 'active', 'sub_state' => 'running', 'main_pid' => 4242, 'dbus_denied' => false],
-        'processes'  => [['pid' => 4242, 'user' => 'nginx', 'cmd' => '/usr/bin/inotifywait', 'matches_web_dir' => true]],
+        'timestamp'     => time() - 30,
+        'auditd'        => ['status' => 'ok', 'active' => true, 'service_state' => 'active', 'dbus_denied' => false],
+        'juslintek_fim' => ['status' => 'ok', 'load_state' => 'loaded', 'active_state' => 'active', 'sub_state' => 'running', 'main_pid' => 4242, 'dbus_denied' => false],
+        'processes'     => [['pid' => 4242, 'user' => 'nginx', 'cmd' => '/usr/bin/inotifywait', 'matches_web_dir' => true]],
     ];
     ServerInspector::save_probe_snapshot($snap_payload, $probe_subsite_3);
 
@@ -434,12 +438,12 @@ try {
     assert(is_array($loaded_local));
     assert($loaded_local['sapi'] === 'cli');
     assert($loaded_local['auditd']['service_state'] === 'active');
-    assert((int) $loaded_local['gratis_fim']['main_pid'] === 4242);
+    assert((int) $loaded_local['juslintek_fim']['main_pid'] === 4242);
 
     // Subsite 7 has no local snapshot, falls back to network storage dir snapshot
     $loaded_fallback = ServerInspector::load_probe_snapshot($probe_subsite_7);
     assert(is_array($loaded_fallback));
-    assert((int) $loaded_fallback['gratis_fim']['main_pid'] === 4242);
+    assert((int) $loaded_fallback['juslintek_fim']['main_pid'] === 4242);
 
     // Expired snapshot (> PROBE_MAX_AGE_SECONDS) returns null
     @unlink($probe_network . '/' . ServerInspector::PROBE_SNAPSHOT_FILE); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- Standalone CLI test fixture/stub.

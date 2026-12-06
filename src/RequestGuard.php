@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 
-namespace Gratis\Security;
+namespace Juslintek\Security;
 
 defined('ABSPATH') || exit;
 
@@ -628,12 +628,12 @@ final class RequestGuard {
         ]);
 
         if (function_exists('do_action')) {
-            do_action('gratis_security_malicious_request', $entry);
+            do_action('juslintek_security_malicious_request', $entry);
         }
 
         if ('blocked' === $action) {
             if (function_exists('do_action')) {
-                do_action('gratis_security_blocked', (string) $match['label'], $ip);
+                do_action('juslintek_security_blocked', (string) $match['label'], $ip);
             }
             self::send_forbidden_response();
         }
@@ -964,8 +964,8 @@ final class RequestGuard {
             nocache_headers();
         }
 
-        $msg   = function_exists('__') ? __('Request blocked by Gratis Security.', 'gratis-security') : 'Request blocked by Gratis Security.';
-        $title = function_exists('__') ? __('Forbidden', 'gratis-security') : 'Forbidden';
+        $msg   = function_exists('__') ? __('Request blocked by Juslintek Security.', 'juslintek-security') : 'Request blocked by Juslintek Security.';
+        $title = function_exists('__') ? __('Forbidden', 'juslintek-security') : 'Forbidden';
 
         if (function_exists('wp_die')) {
             wp_die(esc_html($msg), esc_html($title), ['response' => 403]);
@@ -1080,7 +1080,10 @@ final class RequestGuard {
                 $legacy_data = $decoded;
             }
         } elseif (function_exists('get_option')) {
-            $opt = get_option('gratis_security_blocks', null);
+            $opt = get_option('juslintek_security_blocks', null);
+            if (!is_array($opt)) {
+                $opt = get_option('gratis_security_blocks', null);
+            }
             if (is_array($opt) && !empty($opt)) {
                 $legacy_data = $opt;
             }

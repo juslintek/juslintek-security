@@ -1,12 +1,16 @@
 <?php declare(strict_types=1);
 
+if (!defined('ABSPATH') && PHP_SAPI !== 'cli') {
+    exit;
+}
+
 PHP_SAPI === 'cli' || exit(1);
 
-$tmp_root    = sys_get_temp_dir() . '/gratis_sec_rg_' . bin2hex(random_bytes(4));
+$tmp_root    = sys_get_temp_dir() . '/juslintek_sec_rg_' . bin2hex(random_bytes(4));
 $tmp_web     = $tmp_root . '/web';
 $tmp_wp      = $tmp_web . '/wp';
 $tmp_uploads = $tmp_web . '/app/uploads';
-$tmp_storage = $tmp_uploads . '/gratis-security';
+$tmp_storage = $tmp_uploads . '/juslintek-security';
 
 @mkdir($tmp_wp . '/wp-includes', 0755, true); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Standalone CLI test fixture/stub.
 @mkdir($tmp_uploads, 0755, true); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_system_operations_mkdir -- Standalone CLI test fixture/stub.
@@ -27,29 +31,29 @@ if (!function_exists('wp_mkdir_p')) {
 }
 if (!function_exists('get_option')) {
     function get_option(string $option, mixed $default_value = false): mixed {
-        return $GLOBALS['gratis_test_options'][$option] ?? $default_value;
+        return $GLOBALS['juslintek_test_options'][$option] ?? $default_value;
     }
 }
 if (!function_exists('update_option')) {
     function update_option(string $option, mixed $value): bool {
-        $GLOBALS['gratis_test_options'][$option] = $value;
+        $GLOBALS['juslintek_test_options'][$option] = $value;
         return true;
     }
 }
 if (!function_exists('delete_option')) {
     function delete_option(string $option): bool {
-        unset($GLOBALS['gratis_test_options'][$option]);
+        unset($GLOBALS['juslintek_test_options'][$option]);
         return true;
     }
 }
 if (!function_exists('wp_next_scheduled')) {
     function wp_next_scheduled(string $hook): int|false {
-        return $GLOBALS['gratis_test_crons'][$hook] ?? false;
+        return $GLOBALS['juslintek_test_crons'][$hook] ?? false;
     }
 }
 if (!function_exists('wp_schedule_event')) {
     function wp_schedule_event(int $timestamp, string $recurrence, string $hook): bool {
-        $GLOBALS['gratis_test_crons'][$hook] = $timestamp;
+        $GLOBALS['juslintek_test_crons'][$hook] = $timestamp;
         return true;
     }
 }
@@ -59,17 +63,17 @@ if (!function_exists('__')) {
     }
 }
 
-$GLOBALS['gratis_test_options'] = [];
-$GLOBALS['gratis_test_crons']   = [];
+$GLOBALS['juslintek_test_options'] = [];
+$GLOBALS['juslintek_test_crons']   = [];
 
 require_once dirname(__DIR__) . '/autoload.php';
 
-use Gratis\Security\EventMonitor;
-use Gratis\Security\MalwareScanner;
-use Gratis\Security\RequestGuard;
-use Gratis\Security\SetupWizard;
-use Gratis\Security\SignatureFeed;
-use Gratis\Security\WAF;
+use Juslintek\Security\EventMonitor;
+use Juslintek\Security\MalwareScanner;
+use Juslintek\Security\RequestGuard;
+use Juslintek\Security\SetupWizard;
+use Juslintek\Security\SignatureFeed;
+use Juslintek\Security\WAF;
 
 function rm_rf(string $dir): void {
     if (!is_dir($dir)) {
@@ -112,22 +116,22 @@ try {
 
     // 2. RequestGuard::get_mode() backwards compatibility
     assert(RequestGuard::get_mode() === 'monitor');
-    $GLOBALS['gratis_test_options']['gratis_security_settings'] = ['waf_enabled' => 1];
+    $GLOBALS['juslintek_test_options']['juslintek_security_settings'] = ['waf_enabled' => 1];
     assert(RequestGuard::get_mode() === 'block');
-    $GLOBALS['gratis_test_options']['gratis_security_settings'] = ['waf_mode' => 'off', 'waf_enabled' => 1];
+    $GLOBALS['juslintek_test_options']['juslintek_security_settings'] = ['waf_mode' => 'off', 'waf_enabled' => 1];
     assert(RequestGuard::get_mode() === 'off');
-    $GLOBALS['gratis_test_options']['gratis_security_settings'] = ['waf_mode' => 'monitor'];
+    $GLOBALS['juslintek_test_options']['juslintek_security_settings'] = ['waf_mode' => 'monitor'];
     assert(RequestGuard::get_mode() === 'monitor');
 
     // 3. RequestGuard::evaluate_request() across attack categories & bypasses
     $clean_req = [
         'ip'                      => '198.51.100.10',
         'method'                  => 'GET',
-        'uri'                     => '/keliai/vilnius-kaunas/',
-        'query'                   => 'lang=lt',
+        'uri'                     => '/en/sample-page/',
+        'query'                   => 'lang=en',
         'body'                    => '',
         'user_agent'              => 'Mozilla/5.0',
-        'referer'                 => 'https://vialietuva.lt/',
+        'referer'                 => 'https://example.test/',
         'is_authenticated_editor' => false,
     ];
     assert(RequestGuard::evaluate_request($clean_req, $tmp_storage) === null);

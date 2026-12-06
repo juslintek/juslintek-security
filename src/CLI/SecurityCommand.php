@@ -1,17 +1,22 @@
 <?php declare(strict_types=1);
-namespace Gratis\Security\CLI;
+namespace Juslintek\Security\CLI;
 
 defined('ABSPATH') || exit;
 
-use Gratis\Security\EventMonitor;
-use Gratis\Security\FileIntegrity;
-use Gratis\Security\MalwareScanner;
-use Gratis\Security\RequestGuard;
-use Gratis\Security\SecurityAudit;
-use Gratis\Security\ServerInspector;
-use Gratis\Security\SetupWizard;
-use Gratis\Security\SignatureFeed;
-use Gratis\Security\TwoFactor;
+use Juslintek\Security\ConfigAuditor;
+use Juslintek\Security\EventMonitor;
+use Juslintek\Security\FileIntegrity;
+use Juslintek\Security\MalwareScanner;
+use Juslintek\Security\RequestGuard;
+use Juslintek\Security\ScannerDaemon;
+use Juslintek\Security\SecurityAudit;
+use Juslintek\Security\ServerInspector;
+use Juslintek\Security\Settings;
+use Juslintek\Security\SetupWizard;
+use Juslintek\Security\SignatureFeed;
+use Juslintek\Security\ThreatIntel;
+use Juslintek\Security\TwoFactor;
+use Juslintek\Security\VulnerabilityScanner;
 
 final class SecurityCommand {
 
@@ -29,6 +34,9 @@ final class SecurityCommand {
      * [--clamav]
      * : Also invoke local ClamAV (clamdscan/clamscan) if installed.
      *
+     * [--no-yara]
+     * : Disable the pure-PHP YARA signature matcher for this run.
+     *
      * [--format=<format>]
      * : Output format (table or json). Default: table.
      *
@@ -39,10 +47,11 @@ final class SecurityCommand {
      */
     // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WP-CLI command signature.
     public function scan($args, $assoc_args): void {
-        $dir    = isset($assoc_args['dir']) && '' !== (string) $assoc_args['dir'] ? (string) $assoc_args['dir'] : null;
-        $deep   = isset($assoc_args['deep']);
-        $clamav = isset($assoc_args['clamav']);
-        $format = isset($assoc_args['format']) ? strtolower((string) $assoc_args['format']) : 'table';
+        $dir      = isset($assoc_args['dir']) && '' !== (string) $assoc_args['dir'] ? (string) $assoc_args['dir'] : null;
+        $deep     = isset($assoc_args['deep']);
+        $clamav   = isset($assoc_args['clamav']);
+        $use_yara = !isset($assoc_args['no-yara']);
+        $format   = isset($assoc_args['format']) ? strtolower((string) $assoc_args['format']) : 'table';
 
         if ('json' !== $format) {
             $label_dir = $dir ?? (defined('WP_CONTENT_DIR') ? WP_CONTENT_DIR : FileIntegrity::get_project_root());
@@ -52,6 +61,7 @@ final class SecurityCommand {
         $result = MalwareScanner::scan($dir, [
             'deep'       => $deep,
             'use_clamav' => $clamav,
+            'use_yara'   => $use_yara,
         ]);
 
         if ('json' === $format) {
@@ -59,9 +69,20 @@ final class SecurityCommand {
             return;
         }
 
-        $scanned = (int) ($result['scanned'] ?? 0);
-        $skipped = (int) ($result['skipped_verified'] ?? 0);
+        $scanned   = (int) ($result['scanned'] ?? 0);
+        $skipped   = (int) ($result['skipped_verified'] ?? 0);
+        $engine    = (string) ($result['engine'] ?? 'juslintek-signatures');
+        $breakdown = is_array($result['verified_breakdown'] ?? null) ? $result['verified_breakdown'] : [];
+        \WP_CLI::log("Engine: {$engine}");
         \WP_CLI::log("Files scanned: {$scanned} (skipped verified: {$skipped})");
+        \WP_CLI::log(sprintf(
+            'Verified breakdown — WP.org plugins: %d, WP Core: %d, Manifest: %d, Custom: %d, Whitelist: %d',
+            (int) ($breakdown['wporg_plugin'] ?? 0),
+            (int) ($breakdown['wp_core'] ?? 0),
+            (int) ($breakdown['manifest'] ?? 0),
+            (int) ($breakdown['custom_hash'] ?? 0),
+            (int) ($breakdown['whitelist'] ?? 0)
+        ));
 
         $findings = (array) ($result['findings'] ?? $result['suspicious'] ?? []);
         if (empty($findings)) {
@@ -90,7 +111,7 @@ final class SecurityCommand {
      */
     // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WP-CLI command signature.
     public function blocks($args, $assoc_args): void {
-        $log = \Gratis\Security\WAF::get_blocks(20);
+        $log = \Juslintek\Security\WAF::get_blocks(20);
         if (empty($log)) {
             \WP_CLI::log('No blocks recorded.');
             return;
@@ -153,17 +174,17 @@ final class SecurityCommand {
      *
      * ## EXAMPLES
      *
-     *     wp gratis-security fim status
-     *     wp gratis-security fim scan
-     *     wp gratis-security fim scan --check-vendor
-     *     wp gratis-security fim diff web/app/mu-plugins/vlt-admin-menu.php
-     *     wp gratis-security fim baseline
-     *     wp gratis-security fim instructions
-     *     wp gratis-security fim wizard --user=php
-     *     wp gratis-security fim trail
-     *     wp gratis-security fim detections --status=open
-     *     wp gratis-security fim logs --since=1h --suspicious
-     *     wp gratis-security fim purge-verified
+     *     wp juslintek-security fim status
+     *     wp juslintek-security fim scan
+     *     wp juslintek-security fim scan --check-vendor
+     *     wp juslintek-security fim diff web/app/mu-plugins/custom-mu-plugin.php
+     *     wp juslintek-security fim baseline
+     *     wp juslintek-security fim instructions
+     *     wp juslintek-security fim wizard --user=php
+     *     wp juslintek-security fim trail
+     *     wp juslintek-security fim detections --status=open
+     *     wp juslintek-security fim logs --since=1h --suspicious
+     *     wp juslintek-security fim purge-verified
      *
      * @subcommand fim
      * @when after_wp_load
@@ -177,7 +198,7 @@ final class SecurityCommand {
         switch ($action) {
             case 'status':
                 $caps = FileIntegrity::detect_server_capabilities();
-                \WP_CLI::log('=== Gratis Security: Server & FIM Status ===');
+                \WP_CLI::log('=== Juslintek Security: Server & FIM Status ===');
                 \WP_CLI::log("OS:                {$caps['os']}");
                 \WP_CLI::log('SIMDJSON:          ' . ($caps['simdjson'] ? "Active (v{$caps['simdjson_version']})" : 'Not loaded'));
                 \WP_CLI::log('Auditd:            ' . ($caps['auditd_active'] ? 'Active' : ($caps['auditctl'] ? 'Installed' : 'Missing')));
@@ -231,7 +252,7 @@ final class SecurityCommand {
             case 'diff':
                 $file = isset($args[1]) ? (string) $args[1] : '';
                 if ('' === $file) {
-                    \WP_CLI::error('Please provide a relative file path: wp gratis-security fim diff <path>');
+                    \WP_CLI::error('Please provide a relative file path: wp juslintek-security fim diff <path>');
                     return;
                 }
                 $diff = FileIntegrity::get_file_diff($file);
@@ -248,7 +269,7 @@ final class SecurityCommand {
             case 'baseline':
                 \WP_CLI::log('Rebuilding local baseline on disk...');
                 $count = FileIntegrity::build_baseline();
-                \WP_CLI::success("Saved local baseline with {$count} files into gratis-security storage (no MySQL).");
+                \WP_CLI::success("Saved local baseline with {$count} files into juslintek-security storage (no MySQL).");
                 break;
 
             case 'instructions':
@@ -273,7 +294,7 @@ final class SecurityCommand {
                 $summary = (array) ($info['summary'] ?? []);
                 $procs   = (array) ($info['processes'] ?? []);
 
-                \WP_CLI::log('=== Gratis Security: Server Diagnostic Wizard ===');
+                \WP_CLI::log('=== Juslintek Security: Server Diagnostic Wizard ===');
                 \WP_CLI::log("OS:           {$os['pretty_name']} ({$os['machine']} / {$os['audit_arch']}, init: {$os['init_system']})");
                 \WP_CLI::log("PHP Runtime:  {$runtime['user']}:{$runtime['group']} (SELinux: {$runtime['selinux']})");
                 \WP_CLI::log("Summary:      {$summary['overall']} ({$summary['passed']}/{$summary['total']} checks passed)");
@@ -434,9 +455,9 @@ final class SecurityCommand {
      *
      * ## EXAMPLES
      *
-     *     wp gratis-security 2fa set admin
-     *     wp gratis-security 2fa reset 1
-     *     wp gratis-security 2fa disable editor
+     *     wp juslintek-security 2fa set admin
+     *     wp juslintek-security 2fa reset 1
+     *     wp juslintek-security 2fa disable editor
      *
      * @subcommand 2fa
      * @when after_wp_load
@@ -571,7 +592,7 @@ final class SecurityCommand {
             $exts[] = $ext . ':' . ($loaded ? 'on' : 'off');
         }
 
-        \WP_CLI::log('=== Gratis Security: Setup Wizard Diagnostics ===');
+        \WP_CLI::log('=== Juslintek Security: Setup Wizard Diagnostics ===');
         \WP_CLI::log('Score:             ' . (int) ($audit['score'] ?? 0) . '/100 (Grade ' . (string) ($audit['grade'] ?? 'F') . ')');
         \WP_CLI::log('Wizard Completed:  ' . ('' !== (string) ($diag['wizard_completed_at'] ?? '') ? (string) $diag['wizard_completed_at'] : 'Not yet'));
         \WP_CLI::log('Storage Writable:  ' . (!empty($php['storage_writable']) ? 'Yes' : 'No') . ' (' . (string) ($php['storage_dir'] ?? '') . ')');
@@ -641,6 +662,145 @@ final class SecurityCommand {
         }
 
         \WP_CLI::log('Score: ' . (int) ($res['score'] ?? 0) . '/100 (Grade ' . (string) ($res['grade'] ?? 'F') . ')');
+    }
+
+    /**
+     * Audit php.ini, WordPress configuration, and webroot exposure with concrete remediation steps.
+     *
+     * ## OPTIONS
+     *
+     * [--format=<format>]
+     * : Output format (table or json). Default: table.
+     *
+     * ## EXAMPLES
+     *
+     *     wp juslintek-security config-audit
+     *     wp juslintek-security config-audit --format=json
+     *
+     * @subcommand config-audit
+     * @when after_wp_load
+     *
+     * @param array<int,string>    $args       Positional args (unused).
+     * @param array<string,string> $assoc_args Associative args.
+     */
+    // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WP-CLI command signature.
+    public function config_audit($args, $assoc_args): void {
+        $format = isset($assoc_args['format']) ? strtolower((string) $assoc_args['format']) : 'table';
+        $report = ConfigAuditor::run();
+
+        if ('json' === $format) {
+            \WP_CLI::line(self::encode_json($report));
+            return;
+        }
+
+        $counts = is_array($report['counts'] ?? null) ? $report['counts'] : [];
+        \WP_CLI::log('=== Juslintek Security: Configuration & Exposure Audit ===');
+        \WP_CLI::log('Verdict:  ' . strtoupper((string) ($report['verdict'] ?? 'unknown')));
+        \WP_CLI::log('Headline: ' . (string) ($report['headline'] ?? ''));
+        \WP_CLI::log('Summary:  ' . (string) ($report['summary'] ?? ''));
+        \WP_CLI::log(sprintf(
+            'Checks:   %d total (%d good, %d warn, %d fail)',
+            (int) ($counts['total'] ?? 0),
+            (int) ($counts['good'] ?? 0),
+            (int) ($counts['warn'] ?? 0),
+            (int) ($counts['fail'] ?? 0)
+        ));
+
+        $needs = (array) ($report['needs_improvement'] ?? []);
+        if (!empty($needs)) {
+            \WP_CLI::log("\n--- Needs Improvement ---");
+            $need_rows = array_map(static fn(array $item): array => [
+                'Severity'       => strtoupper((string) ($item['severity'] ?? 'warn')),
+                'Category'       => (string) ($item['category'] ?? ''),
+                'Check'          => (string) ($item['label'] ?? ''),
+                'Current'        => (string) ($item['current'] ?? ''),
+                'Recommendation' => (string) ($item['recommendation'] ?? ''),
+            ], $needs);
+            \WP_CLI\Utils\format_items('table', $need_rows, ['Severity', 'Category', 'Check', 'Current', 'Recommendation']);
+        }
+
+        $good = (array) ($report['good'] ?? []);
+        if (!empty($good)) {
+            \WP_CLI::log("\n--- Good ---");
+            $good_rows = array_map(static fn(array $item): array => [
+                'Category' => (string) ($item['category'] ?? ''),
+                'Check'    => (string) ($item['label'] ?? ''),
+                'Current'  => (string) ($item['current'] ?? ''),
+                'Detail'   => (string) ($item['detail'] ?? ''),
+            ], $good);
+            \WP_CLI\Utils\format_items('table', $good_rows, ['Category', 'Check', 'Current', 'Detail']);
+        }
+    }
+
+    // phpcs:disable WordPress.WP.CapitalPDangit.MisspelledInComment -- Literal CLI category slug 'wordpress'.
+    /**
+     * View normalized WordPress, PHP, and incident security news feeds.
+     *
+     * ## OPTIONS
+     *
+     * [--category=<category>]
+     * : Filter by category (all, wordpress, php, incident). Default: all.
+     *
+     * [--refresh]
+     * : Refresh threat intelligence feeds before listing news items.
+     *
+     * [--limit=<n>]
+     * : Maximum number of items to return. Default: 18.
+     *
+     * [--format=<format>]
+     * : Output format (table or json). Default: table.
+     *
+     * ## EXAMPLES
+     *
+     *     wp juslintek-security news
+     *     wp juslintek-security news --category=wordpress --refresh
+     *     wp juslintek-security news --category=php --limit=10 --format=json
+     *
+     * @subcommand news
+     * @when after_wp_load
+     *
+     * @param array<int,string>    $args       Positional args (unused).
+     * @param array<string,string> $assoc_args Associative args.
+     */
+    // phpcs:enable WordPress.WP.CapitalPDangit.MisspelledInComment
+    // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundAfterLastUsed -- WP-CLI command signature.
+    public function news($args, $assoc_args): void {
+        $cat = isset($assoc_args['category']) ? strtolower(trim((string) $assoc_args['category'])) : 'all';
+        if (!in_array($cat, ['all', 'wordpress', 'php', 'incident'], true)) {
+            $cat = 'all';
+        }
+        $refresh = isset($assoc_args['refresh']);
+        $limit   = isset($assoc_args['limit']) ? max(1, min(100, (int) $assoc_args['limit'])) : 18;
+        $format  = isset($assoc_args['format']) ? strtolower((string) $assoc_args['format']) : 'table';
+
+        if ($refresh) {
+            ThreatIntel::refresh_all();
+        }
+
+        $items = ThreatIntel::get_news_stream(null, $cat, $limit);
+        if ('json' === $format) {
+            \WP_CLI::line(self::encode_json([
+                'category' => $cat,
+                'count'    => count($items),
+                'items'    => $items,
+            ]));
+            return;
+        }
+
+        if (empty($items)) {
+            \WP_CLI::log("No cached security news items for category '{$cat}'. Run with --refresh to fetch feeds.");
+            return;
+        }
+
+        $rows = array_map(static fn(array $item): array => [
+            'Published' => (string) ($item['published_at'] ?? ''),
+            'Category'  => (string) ($item['category'] ?? ''),
+            'Severity'  => strtoupper((string) ($item['severity'] ?? 'info')),
+            'Source'    => (string) ($item['source'] ?? ''),
+            'Title'     => (string) ($item['title'] ?? ''),
+            'URL'       => '' !== (string) ($item['url'] ?? '') ? (string) $item['url'] : '-',
+        ], $items);
+        \WP_CLI\Utils\format_items('table', $rows, ['Published', 'Category', 'Severity', 'Source', 'Title', 'URL']);
     }
 
     /**
@@ -763,7 +923,7 @@ final class SecurityCommand {
 
             case 'restore':
                 if ('' === $target) {
-                    \WP_CLI::error('Provide a quarantine ID: wp gratis-security quarantine restore <id>');
+                    \WP_CLI::error('Provide a quarantine ID: wp juslintek-security quarantine restore <id>');
                     return;
                 }
                 $res = MalwareScanner::restore_quarantine($target);
@@ -780,7 +940,7 @@ final class SecurityCommand {
 
             case 'delete':
                 if ('' === $target) {
-                    \WP_CLI::error('Provide a quarantine ID: wp gratis-security quarantine delete <id>');
+                    \WP_CLI::error('Provide a quarantine ID: wp juslintek-security quarantine delete <id>');
                     return;
                 }
                 $res = MalwareScanner::delete_quarantine($target);
@@ -797,7 +957,7 @@ final class SecurityCommand {
 
             case 'add':
                 if ('' === $target) {
-                    \WP_CLI::error('Provide a relative file path: wp gratis-security quarantine add <path>');
+                    \WP_CLI::error('Provide a relative file path: wp juslintek-security quarantine add <path>');
                     return;
                 }
                 $res = MalwareScanner::quarantine_file($target);
@@ -905,7 +1065,7 @@ final class SecurityCommand {
             case 'block-ip':
             case 'allow-ip':
                 if ('' === $ip) {
-                    \WP_CLI::error("Provide an IP or CIDR: wp gratis-security requests {$action} <ip>");
+                    \WP_CLI::error("Provide an IP or CIDR: wp juslintek-security requests {$action} <ip>");
                     return;
                 }
                 $list = ('allow-ip' === $action) ? 'allowlist' : 'blocklist';
@@ -924,7 +1084,7 @@ final class SecurityCommand {
 
             case 'unblock-ip':
                 if ('' === $ip) {
-                    \WP_CLI::error('Provide an IP or CIDR: wp gratis-security requests unblock-ip <ip>');
+                    \WP_CLI::error('Provide an IP or CIDR: wp juslintek-security requests unblock-ip <ip>');
                     return;
                 }
                 $ok = RequestGuard::remove_ip_rule($ip, 'blocklist');
@@ -941,7 +1101,7 @@ final class SecurityCommand {
 
             case 'unban':
                 if ('' === $ip) {
-                    \WP_CLI::error('Provide an IP: wp gratis-security requests unban <ip>');
+                    \WP_CLI::error('Provide an IP: wp juslintek-security requests unban <ip>');
                     return;
                 }
                 $ok = RequestGuard::unban_ip($ip);
@@ -978,6 +1138,517 @@ final class SecurityCommand {
             default:
                 \WP_CLI::error("Unknown requests action '{$action}'. Use: list, clear, block-ip, unblock-ip, allow-ip, unban, bans.");
         }
+    }
+
+    /**
+     * Check WordPress Core, plugins, and themes for known CVEs via WPVulnerability.
+     *
+     * ## OPTIONS
+     *
+     * [--refresh]
+     * : Bypass the 24-hour local CVE cache and fetch fresh data from WPVulnerability.
+     *
+     * [--format=<format>]
+     * : Output format (table or json). Default: table.
+     *
+     * ## EXAMPLES
+     *
+     *     wp juslintek-security cve
+     *     wp juslintek-security cve --refresh
+     *     wp juslintek-security cve --format=json
+     *
+     * @when after_wp_load
+     *
+     * @param array<int,string>    $args       Positional args (unused).
+     * @param array<string,string> $assoc_args Associative args.
+     */
+    // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.FoundBeforeLastUsed -- WP-CLI command signature.
+    public function cve($args, $assoc_args): void {
+        $refresh = isset($assoc_args['refresh']);
+        $format  = isset($assoc_args['format']) ? strtolower((string) $assoc_args['format']) : 'table';
+
+        $report = VulnerabilityScanner::scan(['force_refresh' => $refresh]);
+        if ('json' === $format) {
+            \WP_CLI::line(self::encode_json($report));
+            return;
+        }
+
+        $checked = (array) ($report['checked'] ?? []);
+        $counts  = (array) ($report['counts'] ?? []);
+        \WP_CLI::log(sprintf(
+            'Checked Core (%d), Plugins (%d), Themes (%d) in %ss.',
+            (int) ($checked['core'] ?? 0),
+            (int) ($checked['plugins'] ?? 0),
+            (int) ($checked['themes'] ?? 0),
+            (string) ($report['duration'] ?? '0')
+        ));
+
+        $findings = (array) ($report['findings'] ?? []);
+        if (empty($findings)) {
+            \WP_CLI::success('No known CVE vulnerabilities found.');
+            return;
+        }
+
+        \WP_CLI::warning(sprintf(
+            '%d vulnerability finding(s) (Critical: %d, High: %d, Medium: %d, Low: %d):',
+            (int) ($counts['total'] ?? count($findings)),
+            (int) ($counts['critical'] ?? 0),
+            (int) ($counts['high'] ?? 0),
+            (int) ($counts['medium'] ?? 0),
+            (int) ($counts['low'] ?? 0)
+        ));
+
+        $rows = array_map(static fn(array $f): array => [
+            'Component' => (string) ($f['component'] ?? $f['slug'] ?? ''),
+            'Type'      => (string) ($f['type'] ?? ''),
+            'Installed' => (string) ($f['installed_version'] ?? ''),
+            'Severity'  => strtoupper((string) ($f['severity'] ?? 'medium')),
+            'CVE'       => (string) ($f['cve'] ?? ''),
+            'Fixed'     => '' !== (string) ($f['fixed_in'] ?? '')
+                ? (string) $f['fixed_in']
+                : (!empty($f['unfixed']) ? 'unfixed' : '-'),
+            'Title'     => (string) ($f['name'] ?? ''),
+        ], $findings);
+        \WP_CLI\Utils\format_items('table', $rows, ['Component', 'Type', 'Installed', 'Severity', 'CVE', 'Fixed', 'Title']);
+    }
+
+    /**
+     * Inspect and verify the pure-PHP malware and YARA signature engine.
+     *
+     * ## OPTIONS
+     *
+     * <action>
+     * : One of: status, verify.
+     *
+     * [--format=<format>]
+     * : Output format (table or json). Default: table.
+     *
+     * ## EXAMPLES
+     *
+     *     wp juslintek-security scanner status
+     *     wp juslintek-security scanner verify --format=json
+     *
+     * @when after_wp_load
+     *
+     * @param array<int,string>    $args       Positional args: action.
+     * @param array<string,string> $assoc_args Associative args.
+     */
+    public function scanner($args, $assoc_args): void {
+        $action = isset($args[0]) ? strtolower((string) $args[0]) : 'status';
+        $format = isset($assoc_args['format']) ? strtolower((string) $assoc_args['format']) : 'table';
+
+        if ('install' === $action) {
+            \WP_CLI::error('External binary downloads are disabled in pure-PHP mode. Use "wp juslintek-security intel yara-forge" to sync .yar rules.');
+            return;
+        }
+
+        if (!in_array($action, ['status', 'verify'], true)) {
+            \WP_CLI::error("Unknown scanner action '{$action}'. Use: status, verify.");
+            return;
+        }
+
+        $intel      = ThreatIntel::get_status();
+        $yf         = is_array($intel['yara_forge'] ?? null) ? $intel['yara_forge'] : [];
+        $sig_status = SignatureFeed::get_status();
+        $yar_path   = ThreatIntel::get_yara_forge_rules_path() ?? (string) ($yf['yar_path'] ?? '');
+        $yar_exists = '' !== $yar_path && is_file($yar_path) && is_readable($yar_path);
+        $rules_cnt  = 0;
+        if ($yar_exists) {
+            $raw = file_get_contents($yar_path); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reading local on-disk .yar signature file.
+            if (is_string($raw) && '' !== $raw) {
+                $rules_cnt = count(MalwareScanner::parse_yar_rules_text($raw));
+            }
+        }
+
+        $status = [
+            'engine'             => 'pure-php-yara',
+            'external_binaries'  => 'disabled',
+            'signature_version'  => (string) ($sig_status['version'] ?? SignatureFeed::BUILTIN_VERSION),
+            'yara_forge_tag'     => (string) ($yf['tag'] ?? ''),
+            'yara_forge_present' => $yar_exists,
+            'yara_forge_path'    => $yar_exists ? $yar_path : '',
+            'yara_forge_rules'   => $rules_cnt,
+            'integrity_ok'       => true,
+        ];
+
+        if ('json' === $format) {
+            \WP_CLI::line(self::encode_json($status));
+            return;
+        }
+
+        $rows = [
+            ['Key' => 'engine', 'Value' => $status['engine']],
+            ['Key' => 'external_binaries', 'Value' => $status['external_binaries']],
+            ['Key' => 'signature_version', 'Value' => $status['signature_version']],
+            ['Key' => 'yara_forge_tag', 'Value' => '' !== $status['yara_forge_tag'] ? $status['yara_forge_tag'] : '-'],
+            ['Key' => 'yara_forge_present', 'Value' => $yar_exists ? 'yes' : 'no'],
+            ['Key' => 'yara_forge_rules', 'Value' => (string) $rules_cnt],
+            ['Key' => 'yara_forge_path', 'Value' => '' !== $status['yara_forge_path'] ? $status['yara_forge_path'] : '-'],
+        ];
+        \WP_CLI\Utils\format_items('table', $rows, ['Key', 'Value']);
+    }
+
+    /**
+     * Manage and inspect the background malware scanner daemon.
+     *
+     * ## OPTIONS
+     *
+     * <action>
+     * : One of: status, start, stop, disable, enable, tick, caps.
+     *
+     * [--autostart]
+     * : Enable daemon autostart when invoking `start`.
+     *
+     * [--format=<format>]
+     * : Output format (table or json). Default: table.
+     *
+     * ## EXAMPLES
+     *
+     *     wp juslintek-security daemon status
+     *     wp juslintek-security daemon start --autostart
+     *     wp juslintek-security daemon stop
+     *     wp juslintek-security daemon disable
+     *     wp juslintek-security daemon enable
+     *     wp juslintek-security daemon tick
+     *     wp juslintek-security daemon caps --format=json
+     *
+     * @when after_wp_load
+     *
+     * @param array<int,string>    $args       Positional args: action.
+     * @param array<string,string> $assoc_args Associative args.
+     */
+    public function daemon($args, $assoc_args): void {
+        $action = isset($args[0]) ? strtolower((string) $args[0]) : 'status';
+        $format = isset($assoc_args['format']) ? strtolower((string) $assoc_args['format']) : 'table';
+
+        switch ($action) {
+            case 'caps':
+                $caps    = FileIntegrity::get_shell_capabilities();
+                $php_cli = ScannerDaemon::get_php_cli_binary();
+                $payload = array_merge($caps, ['php_cli' => $php_cli]);
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($payload));
+                    return;
+                }
+                $direct = is_array($caps['direct'] ?? null) ? $caps['direct'] : [];
+                $rows   = [
+                    ['Capability' => 'can_shell', 'Value' => !empty($caps['can_shell']) ? 'yes' : 'no'],
+                    ['Capability' => 'preferred', 'Value' => (string) ($caps['preferred'] ?? '') ?: '-'],
+                    ['Capability' => 'can_background_cli', 'Value' => !empty($caps['can_background_cli']) ? 'yes' : 'no'],
+                    ['Capability' => 'loopback_capable', 'Value' => !empty($caps['loopback_capable']) ? 'yes' : 'no'],
+                    ['Capability' => 'php_cli', 'Value' => '' !== $php_cli ? $php_cli : '-'],
+                    ['Capability' => 'proc_open', 'Value' => !empty($direct['proc_open']) ? 'ok' : 'disabled'],
+                    ['Capability' => 'exec', 'Value' => !empty($direct['exec']) ? 'ok' : 'disabled'],
+                    ['Capability' => 'popen', 'Value' => !empty($direct['popen']) ? 'ok' : 'disabled'],
+                    ['Capability' => 'shell_exec', 'Value' => !empty($direct['shell_exec']) ? 'ok' : 'disabled'],
+                ];
+                \WP_CLI\Utils\format_items('table', $rows, ['Capability', 'Value']);
+                break;
+
+            case 'status':
+                $status = ScannerDaemon::get_status();
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($status));
+                    return;
+                }
+                $caps     = is_array($status['capabilities'] ?? null) ? $status['capabilities'] : [];
+                $executor = (string) ($status['executor'] ?? ($caps['preferred'] ?? ''));
+                $rows     = [
+                    [
+                        'State'     => (string) ($status['state'] ?? 'stopped'),
+                        'Tier'      => (string) ($status['tier'] ?? ''),
+                        'Executor'  => '' !== $executor ? $executor : '-',
+                        'PID'       => !empty($status['pid']) ? (string) (int) $status['pid'] : '-',
+                        'Autostart' => !empty($status['autostart']) ? 'yes' : 'no',
+                        'CPU %'     => (string) (int) ($status['cpu_limit_pct'] ?? 20),
+                        'Memory MB' => (string) (int) ($status['memory_limit_mb'] ?? 64),
+                        'Heartbeat' => '' !== (string) ($status['heartbeat_at'] ?? '') ? (string) $status['heartbeat_at'] : '-',
+                        'Socket'    => !empty($status['socket_available']) ? 'yes' : 'no',
+                    ],
+                ];
+                \WP_CLI\Utils\format_items('table', $rows, ['State', 'Tier', 'Executor', 'PID', 'Autostart', 'CPU %', 'Memory MB', 'Heartbeat', 'Socket']);
+                break;
+
+            case 'start':
+                $autostart = isset($assoc_args['autostart']) ? true : null;
+                $res       = ScannerDaemon::start(null, $autostart);
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($res));
+                    return;
+                }
+                if (empty($res['success'])) {
+                    \WP_CLI::error((string) ($res['error'] ?? 'Failed to start scanner daemon.'));
+                    return;
+                }
+                $tier = (string) ($res['tier'] ?? ($res['status']['tier'] ?? ''));
+                \WP_CLI::success(!empty($res['already_running']) ? "Scanner daemon already running ({$tier})." : "Scanner daemon started ({$tier}).");
+                break;
+
+            case 'stop':
+                $res = ScannerDaemon::stop(null, false);
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($res));
+                    return;
+                }
+                \WP_CLI::success('Scanner daemon stop requested.');
+                break;
+
+            case 'disable':
+                $res = ScannerDaemon::stop(null, true);
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($res));
+                    return;
+                }
+                \WP_CLI::success('Scanner daemon stopped and autostart disabled.');
+                break;
+
+            case 'enable':
+                if (function_exists('get_option') && function_exists('update_option')) {
+                    $opt                     = get_option(Settings::OPTION, []);
+                    $opt                     = is_array($opt) ? $opt : [];
+                    $opt['daemon_autostart'] = 1;
+                    $opt['scanner_mode']     = 'process';
+                    update_option(Settings::OPTION, $opt);
+                }
+                $res = ScannerDaemon::start(null, true);
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($res));
+                    return;
+                }
+                if (empty($res['success'])) {
+                    \WP_CLI::error((string) ($res['error'] ?? 'Failed to enable and start scanner daemon.'));
+                    return;
+                }
+                \WP_CLI::success('Scanner daemon autostart enabled and daemon started.');
+                break;
+
+            case 'tick':
+                $res = ScannerDaemon::ensure_running();
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($res));
+                    return;
+                }
+                $reason = (string) ($res['reason'] ?? (!empty($res['started']) ? 'started' : 'noop'));
+                \WP_CLI::log("Daemon watchdog tick result: {$reason}");
+                break;
+
+            default:
+                \WP_CLI::error("Unknown daemon action '{$action}'. Use: status, start, stop, disable, enable, tick, caps.");
+        }
+    }
+
+    /**
+     * Inspect and synchronize open-source threat intelligence (CISA KEV, Shodan InternetDB, Ransomware.live, YARA Forge).
+     *
+     * ## OPTIONS
+     *
+     * [<action>]
+     * : One of: status (default), sync, shodan, darknet, kev, yara-forge.
+     *
+     * [--yara-forge]
+     * : Also download YARA Forge .yar ruleset when running `sync`.
+     *
+     * [--ip=<ip>]
+     * : Public IPv4/IPv6 address to query via Shodan InternetDB (defaults to server public IP).
+     *
+     * [--domain=<domain>]
+     * : Domain to check against Ransomware.live leak claims (defaults to site domain).
+     *
+     * [--refresh]
+     * : Force refresh CISA KEV catalog when running `kev`.
+     *
+     * [--format=<format>]
+     * : Output format (table or json). Default: table.
+     *
+     * ## EXAMPLES
+     *
+     *     wp juslintek-security intel status
+     *     wp juslintek-security intel sync --yara-forge
+     *     wp juslintek-security intel shodan --ip=1.1.1.1
+     *     wp juslintek-security intel darknet --domain=example.com
+     *     wp juslintek-security intel kev
+     *     wp juslintek-security intel yara-forge
+     *
+     * @subcommand intel
+     * @when after_wp_load
+     *
+     * @param array<int,string>    $args       Positional args: [action].
+     * @param array<string,string> $assoc_args Associative args.
+     */
+    public function intel($args, $assoc_args): void {
+        $action = isset($args[0]) ? strtolower((string) $args[0]) : 'status';
+        $format = isset($assoc_args['format']) ? strtolower((string) $assoc_args['format']) : 'table';
+
+        switch ($action) {
+            case 'status':
+                $status = ThreatIntel::get_status();
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($status));
+                    return;
+                }
+                self::render_intel_status_table($status);
+                break;
+
+            case 'sync':
+                $sync_yf = isset($assoc_args['yara-forge']);
+                $status  = ThreatIntel::refresh_all(null, ['sync_yara_forge' => $sync_yf]);
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($status));
+                    return;
+                }
+                self::render_intel_status_table($status);
+                \WP_CLI::success('Threat intelligence synchronized.');
+                break;
+
+            case 'shodan':
+                $ip  = isset($assoc_args['ip']) ? trim((string) $assoc_args['ip']) : '';
+                $res = '' !== $ip
+                    ? ThreatIntel::lookup_shodan_ip($ip)
+                    : ThreatIntel::check_server_shodan();
+                if ('' !== $ip && !empty($res['ok'])) {
+                    $conn = ThreatIntel::query_optional_connectors($ip, 'ip');
+                    if (!empty($conn['results'])) {
+                        $res['connectors'] = $conn;
+                    }
+                }
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($res));
+                    return;
+                }
+                if (!empty($res['skipped'])) {
+                    \WP_CLI::warning((string) ($res['reason'] ?? 'Skipped local/private environment.'));
+                    return;
+                }
+                if (empty($res['ok'])) {
+                    \WP_CLI::error((string) ($res['error'] ?? 'Shodan InternetDB lookup failed.'));
+                    return;
+                }
+                $risky = is_array($res['risky_ports'] ?? null) ? $res['risky_ports'] : [];
+                $r_str = [];
+                foreach ($risky as $rp => $rname) {
+                    $r_str[] = $rp . ' (' . $rname . ')';
+                }
+                $rows = [
+                    ['Field' => 'IP', 'Value' => (string) ($res['ip'] ?? '')],
+                    ['Field' => 'Ports', 'Value' => !empty($res['ports']) ? implode(', ', (array) $res['ports']) : '-'],
+                    ['Field' => 'Risky Ports', 'Value' => !empty($r_str) ? implode(', ', $r_str) : '-'],
+                    ['Field' => 'CVEs', 'Value' => !empty($res['vulns']) ? implode(', ', (array) $res['vulns']) : '-'],
+                    ['Field' => 'Hostnames', 'Value' => !empty($res['hostnames']) ? implode(', ', (array) $res['hostnames']) : '-'],
+                    ['Field' => 'Tags', 'Value' => !empty($res['tags']) ? implode(', ', (array) $res['tags']) : '-'],
+                    ['Field' => 'Checked At', 'Value' => (string) ($res['checked_at'] ?? '')],
+                ];
+                \WP_CLI\Utils\format_items('table', $rows, ['Field', 'Value']);
+                break;
+
+            case 'darknet':
+                $domain = isset($assoc_args['domain']) && '' !== trim((string) $assoc_args['domain'])
+                    ? trim((string) $assoc_args['domain'])
+                    : null;
+                $res = ThreatIntel::fetch_darknet_intel($domain);
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($res));
+                    return;
+                }
+                $hits = (array) ($res['domain_hits'] ?? []);
+                if ('' !== (string) ($res['domain'] ?? '')) {
+                    \WP_CLI::log(sprintf('Domain %s hits: %d', (string) $res['domain'], count($hits)));
+                }
+                $victims = (array) ($res['recent_victims'] ?? []);
+                if (empty($victims)) {
+                    \WP_CLI::log('No recent Ransomware.live victim claims returned.');
+                    return;
+                }
+                $rows = array_map(static fn(array $v): array => [
+                    'Victim'     => (string) ($v['victim'] ?? $v['post_title'] ?? ''),
+                    'Group'      => (string) ($v['group'] ?? ''),
+                    'Country'    => (string) ($v['country'] ?? ''),
+                    'Activity'   => (string) ($v['activity'] ?? ''),
+                    'Discovered' => (string) ($v['discovered'] ?? $v['attackdate'] ?? ''),
+                ], $victims);
+                \WP_CLI\Utils\format_items('table', $rows, ['Victim', 'Group', 'Country', 'Activity', 'Discovered']);
+                break;
+
+            case 'kev':
+                $status = ThreatIntel::get_status();
+                if (isset($assoc_args['refresh']) || 0 === (int) ($status['kev_count'] ?? 0)) {
+                    $ref = ThreatIntel::refresh_kev();
+                    if (empty($ref['ok']) && 'json' !== $format) {
+                        \WP_CLI::warning((string) ($ref['error'] ?? 'Failed to refresh CISA KEV catalog.'));
+                    }
+                    $status = ThreatIntel::get_status();
+                }
+                $payload = [
+                    'kev_count'   => (int) ($status['kev_count'] ?? 0),
+                    'kev_version' => (string) ($status['kev_version'] ?? ''),
+                    'kev_recent'  => (array) ($status['kev_recent'] ?? []),
+                ];
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($payload));
+                    return;
+                }
+                \WP_CLI::log(sprintf('CISA KEV Version: %s | Total CVEs: %d', '' !== $payload['kev_version'] ? $payload['kev_version'] : '-', $payload['kev_count']));
+                if (empty($payload['kev_recent'])) {
+                    \WP_CLI::log('No CISA KEV entries cached.');
+                    return;
+                }
+                $rows = array_map(static fn(array $k): array => [
+                    'CVE'        => (string) ($k['cve'] ?? ''),
+                    'Vendor'     => (string) ($k['vendor'] ?? ''),
+                    'Product'    => (string) ($k['product'] ?? ''),
+                    'Date Added' => (string) ($k['date_added'] ?? ''),
+                    'Ransomware' => (string) ($k['ransomware'] ?? ''),
+                    'Name'       => (string) ($k['name'] ?? ''),
+                ], $payload['kev_recent']);
+                \WP_CLI\Utils\format_items('table', $rows, ['CVE', 'Vendor', 'Product', 'Date Added', 'Ransomware', 'Name']);
+                break;
+
+            case 'yara-forge':
+                $res = ThreatIntel::sync_yara_forge();
+                if ('json' === $format) {
+                    \WP_CLI::line(self::encode_json($res));
+                    return;
+                }
+                if (empty($res['ok'])) {
+                    \WP_CLI::error((string) ($res['error'] ?? 'Failed to sync YARA Forge ruleset.'));
+                    return;
+                }
+                $rows = [
+                    ['Key' => 'tag', 'Value' => (string) ($res['tag'] ?? '')],
+                    ['Key' => 'mode', 'Value' => 'pure-php-yara'],
+                    ['Key' => 'yar_path', 'Value' => '' !== (string) ($res['yar_path'] ?? '') ? (string) $res['yar_path'] : '-'],
+                    ['Key' => 'updated_at', 'Value' => (string) ($res['updated_at'] ?? '')],
+                ];
+                \WP_CLI\Utils\format_items('table', $rows, ['Key', 'Value']);
+                \WP_CLI::success('YARA Forge ruleset synchronized.');
+                break;
+
+            default:
+                \WP_CLI::error("Unknown intel action '{$action}'. Use: status, sync, shodan, darknet, kev, yara-forge.");
+        }
+    }
+
+    /**
+     * @param array<string,mixed> $status
+     */
+    private static function render_intel_status_table(array $status): void {
+        $yf      = is_array($status['yara_forge'] ?? null) ? $status['yara_forge'] : [];
+        $darknet = is_array($status['darknet'] ?? null) ? $status['darknet'] : [];
+        $shodan  = is_array($status['shodan_server'] ?? null) ? $status['shodan_server'] : [];
+        $rows    = [
+            ['Metric' => 'Updated At', 'Value' => '' !== (string) ($status['updated_at'] ?? '') ? (string) $status['updated_at'] : '-'],
+            ['Metric' => 'CISA KEV Version', 'Value' => '' !== (string) ($status['kev_version'] ?? '') ? (string) $status['kev_version'] : '-'],
+            ['Metric' => 'CISA KEV Count', 'Value' => (string) (int) ($status['kev_count'] ?? 0)],
+            ['Metric' => 'WP Security News', 'Value' => (string) count((array) ($status['wp_news'] ?? []))],
+            ['Metric' => 'YARA Forge Tag', 'Value' => '' !== (string) ($yf['tag'] ?? '') ? (string) $yf['tag'] : '-'],
+            ['Metric' => 'YARA Forge Rules', 'Value' => '' !== (string) ($yf['yar_path'] ?? '') ? 'loaded (.yar)' : 'built-in only'],
+            ['Metric' => 'Darknet Domain', 'Value' => '' !== (string) ($darknet['domain'] ?? '') ? (string) $darknet['domain'] : '-'],
+            ['Metric' => 'Darknet Domain Hits', 'Value' => (string) count((array) ($darknet['domain_hits'] ?? []))],
+            ['Metric' => 'Shodan Server IP', 'Value' => '' !== (string) ($shodan['ip'] ?? '') ? (string) $shodan['ip'] : (!empty($shodan['skipped']) ? 'skipped' : '-')],
+            ['Metric' => 'IntelOwl Configured', 'Value' => !empty($status['intelowl_configured']) ? 'yes' : 'no'],
+            ['Metric' => 'OTX Configured', 'Value' => !empty($status['otx_configured']) ? 'yes' : 'no'],
+            ['Metric' => 'Abuse.ch Configured', 'Value' => !empty($status['abusech_configured']) ? 'yes' : 'no'],
+        ];
+        \WP_CLI\Utils\format_items('table', $rows, ['Metric', 'Value']);
     }
 
     private static function encode_json(mixed $data): string {

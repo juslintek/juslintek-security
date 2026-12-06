@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 
-namespace Gratis\Security;
+namespace Juslintek\Security;
 
 defined('ABSPATH') || exit;
 
@@ -198,7 +198,7 @@ final class SecurityAudit {
             8,
             sprintf('dir=%s writable=%s htaccess=%s index=%s', $exists ? 'yes' : 'no', $writable ? 'yes' : 'no', $has_ht ? 'yes' : 'no', $has_idx ? 'yes' : 'no'),
             false,
-            'Ensure uploads/gratis-security is writable and contains .htaccess deny + index.php.'
+            'Ensure uploads/juslintek-security is writable and contains .htaccess deny + index.php.'
         );
     }
 
@@ -214,7 +214,7 @@ final class SecurityAudit {
             8,
             $enabled ? 'Security response headers are active' : 'Security response headers are disabled',
             true,
-            'Enable headers_enabled in Gratis Security settings.'
+            'Enable headers_enabled in Juslintek Security settings.'
         );
     }
 
@@ -230,7 +230,7 @@ final class SecurityAudit {
             6,
             $blocked ? 'XML-RPC endpoint is blocked' : 'XML-RPC endpoint is allowed',
             true,
-            'Enable block_xmlrpc in Gratis Security settings.'
+            'Enable block_xmlrpc in Juslintek Security settings.'
         );
     }
 
@@ -246,7 +246,7 @@ final class SecurityAudit {
             8,
             $enabled ? 'Login rate limiting and lockout active' : 'Login brute-force protection is disabled',
             true,
-            'Enable login_protection in Gratis Security settings.'
+            'Enable login_protection in Juslintek Security settings.'
         );
     }
 
@@ -277,7 +277,7 @@ final class SecurityAudit {
             10,
             'WAF request monitoring/blocking is currently off',
             true,
-            'Set waf_mode to monitor or block in Gratis Security settings.'
+            'Set waf_mode to monitor or block in Juslintek Security settings.'
         );
     }
 
@@ -293,7 +293,7 @@ final class SecurityAudit {
             8,
             $enabled ? 'Scheduled File Integrity Monitoring is enabled' : 'File Integrity Monitoring is disabled',
             true,
-            'Enable integrity_enabled in Gratis Security settings.'
+            'Enable integrity_enabled in Juslintek Security settings.'
         );
     }
 

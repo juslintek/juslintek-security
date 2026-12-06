@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 
-namespace Gratis\Security;
+namespace Juslintek\Security;
 
 defined('ABSPATH') || exit;
 
@@ -162,7 +162,7 @@ final class SetupWizard {
         if (function_exists('wp_schedule_event') && function_exists('wp_next_scheduled')) {
             $cron_specs = [
                 FileIntegrity::CRON_HOOK => 'hourly',
-                EventMonitor::CRON_HOOK  => 'gratis_five_minutes',
+                EventMonitor::CRON_HOOK  => 'juslintek_security_five_minutes',
                 MalwareScanner::CRON_HOOK => 'daily',
                 SignatureFeed::CRON_HOOK => 'daily',
             ];
@@ -200,7 +200,7 @@ final class SetupWizard {
         if (
             $run_scans
             && function_exists('wp_upload_dir')
-            && function_exists('wp_remote_get')
+            && function_exists('wp_safe_remote_get')
             && function_exists('get_locale')
         ) {
             $fim_res          = FileIntegrity::scan();
@@ -275,7 +275,7 @@ final class SetupWizard {
         }
         if (!empty($recs['inotify'])) {
             $upgrades[] = [
-                'id'         => 'gratis_fim_service',
+                'id'         => 'juslintek_fim_service',
                 'title'      => 'Install real-time inotifywait systemd watcher service',
                 'command'    => (string) $recs['inotify'],
                 'why_manual' => 'Zero-CPU real-time kernel daemon on top of PHP monitoring; requires root to register a systemd unit.',
@@ -286,7 +286,7 @@ final class SetupWizard {
                 'id'         => 'system_cron',
                 'title'      => 'Register deterministic system cron for log trailing',
                 'command'    => (string) $recs['cron'],
-                'why_manual' => 'Requires root to write `/etc/cron.d/gratis-security` when running independent of web traffic.',
+                'why_manual' => 'Requires root to write `/etc/cron.d/juslintek-security` when running independent of web traffic.',
             ];
         }
         if (!empty($recs['aide'])) {

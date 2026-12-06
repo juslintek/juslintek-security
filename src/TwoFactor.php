@@ -1,5 +1,5 @@
 <?php declare(strict_types=1);
-namespace Gratis\Security;
+namespace Juslintek\Security;
 
 defined('ABSPATH') || exit;
 
@@ -15,13 +15,13 @@ defined('ABSPATH') || exit;
 final class TwoFactor {
 
     /** User meta key holding the confirmed (active) TOTP secret. */
-    public const META_SECRET = '_gratis_2fa_secret';
+    public const META_SECRET = '_juslintek_2fa_secret';
 
     /** User meta key holding the not-yet-confirmed enrolment secret. */
-    private const META_PENDING = '_gratis_2fa_pending_secret';
+    private const META_PENDING = '_juslintek_2fa_pending_secret';
 
     /** Transient key prefix for single-use, pre-auth login nonces. */
-    private const NONCE_PREFIX = 'gratis_2fa_login_';
+    private const NONCE_PREFIX = 'juslintek_2fa_login_';
 
     /** Lifetime of a pending-login nonce, in seconds (5 minutes). */
     private const NONCE_TTL = 300;
@@ -36,8 +36,8 @@ final class TwoFactor {
 
         // Step 1: interrupt the interactive login after the password is valid.
         add_filter('authenticate', [__CLASS__, 'maybeIntercept'], 50, 1);
-        // Step 2: handle the TOTP code submission (wp-login.php?action=gratis_2fa).
-        add_action('login_form_gratis_2fa', [__CLASS__, 'validateLogin']);
+        // Step 2: handle the TOTP code submission (wp-login.php?action=juslintek_2fa).
+        add_action('login_form_juslintek_2fa', [__CLASS__, 'validateLogin']);
 
         // Per-user self-service enrolment on the profile screen.
         add_action('show_user_profile', [__CLASS__, 'renderProfileSection']);
@@ -161,9 +161,9 @@ final class TwoFactor {
      */
     public static function validateLogin(): void {
         // phpcs:ignore WordPress.Security.NonceVerification.Missing -- Pre-auth login step; the request is authenticated below by a single-use transient login nonce (hash_equals), not a session-bound WP nonce (none exists pre-login).
-        $user_id = isset($_POST['gratis_2fa_user']) ? absint(wp_unslash($_POST['gratis_2fa_user'])) : 0;
+        $user_id = isset($_POST['juslintek_2fa_user']) ? absint(wp_unslash($_POST['juslintek_2fa_user'])) : 0;
         // phpcs:ignore WordPress.Security.NonceVerification.Missing -- This is the login nonce value, verified on the next lines via self::verifyLoginNonce().
-        $nonce = isset($_POST['gratis_2fa_nonce']) ? sanitize_text_field(wp_unslash($_POST['gratis_2fa_nonce'])) : '';
+        $nonce = isset($_POST['juslintek_2fa_nonce']) ? sanitize_text_field(wp_unslash($_POST['juslintek_2fa_nonce'])) : '';
 
         $user = $user_id > 0 ? get_user_by('id', $user_id) : false;
         if (!$user instanceof \WP_User || !self::verifyLoginNonce($user_id, $nonce)) {
@@ -174,13 +174,13 @@ final class TwoFactor {
 
         // Login nonce verified above; the remaining fields belong to this request.
         // phpcs:ignore WordPress.Security.NonceVerification.Missing -- login nonce verified above.
-        $raw_code = isset($_POST['gratis_2fa_code']) ? sanitize_text_field(wp_unslash($_POST['gratis_2fa_code'])) : '';
+        $raw_code = isset($_POST['juslintek_2fa_code']) ? sanitize_text_field(wp_unslash($_POST['juslintek_2fa_code'])) : '';
         $code     = (string) preg_replace('/\D/', '', $raw_code);
 
         $secret = (string) get_user_meta($user->ID, self::META_SECRET, true);
         if ('' === $secret || !self::verify($secret, $code)) {
             // Re-issue a fresh nonce and show the form again with an error.
-            self::showForm($user, __('Invalid authentication code. Please try again.', 'gratis-security'));
+            self::showForm($user, __('Invalid authentication code. Please try again.', 'juslintek-security'));
             exit;
         }
 
@@ -214,24 +214,24 @@ final class TwoFactor {
 
         $wp_error = new \WP_Error();
         if ('' !== $error) {
-            $wp_error->add('gratis_2fa_error', $error);
+            $wp_error->add('juslintek_2fa_error', $error);
         }
 
-        login_header(esc_html__('Two-Factor Verification', 'gratis-security'), '', $wp_error);
+        login_header(esc_html__('Two-Factor Verification', 'juslintek-security'), '', $wp_error);
 
-        echo '<form name="gratis2faform" id="gratis2faform" method="post" action="' . esc_url(site_url('wp-login.php?action=gratis_2fa', 'login_post')) . '">';
-        echo '<p><label for="gratis_2fa_code">' . esc_html__('Authentication code', 'gratis-security') . '<br />';
-        echo '<input type="text" name="gratis_2fa_code" id="gratis_2fa_code" class="input" value="" size="20" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]*" autofocus="autofocus" /></label></p>';
-        echo '<input type="hidden" name="gratis_2fa_user" value="' . esc_attr((string) $user->ID) . '" />';
-        echo '<input type="hidden" name="gratis_2fa_nonce" value="' . esc_attr($nonce) . '" />';
+        echo '<form name="juslintek2faform" id="juslintek2faform" method="post" action="' . esc_url(site_url('wp-login.php?action=juslintek_2fa', 'login_post')) . '">';
+        echo '<p><label for="juslintek_2fa_code">' . esc_html__('Authentication code', 'juslintek-security') . '<br />';
+        echo '<input type="text" name="juslintek_2fa_code" id="juslintek_2fa_code" class="input" value="" size="20" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]*" autofocus="autofocus" /></label></p>';
+        echo '<input type="hidden" name="juslintek_2fa_user" value="' . esc_attr((string) $user->ID) . '" />';
+        echo '<input type="hidden" name="juslintek_2fa_nonce" value="' . esc_attr($nonce) . '" />';
         echo '<input type="hidden" name="redirect_to" value="' . esc_url($redirect_to) . '" />';
         if ($remember) {
             echo '<input type="hidden" name="rememberme" value="1" />';
         }
-        echo '<p class="submit"><input type="submit" name="wp-submit" id="wp-submit" class="button button-primary button-large" value="' . esc_attr__('Verify', 'gratis-security') . '" /></p>';
+        echo '<p class="submit"><input type="submit" name="wp-submit" id="wp-submit" class="button button-primary button-large" value="' . esc_attr__('Verify', 'juslintek-security') . '" /></p>';
         echo '</form>';
 
-        login_footer('gratis_2fa_code');
+        login_footer('juslintek_2fa_code');
     }
 
     /**
@@ -244,25 +244,25 @@ final class TwoFactor {
             return;
         }
 
-        echo '<h2>' . esc_html__('Two-Factor Authentication', 'gratis-security') . '</h2>';
+        echo '<h2>' . esc_html__('Two-Factor Authentication', 'juslintek-security') . '</h2>';
         echo '<table class="form-table" role="presentation"><tbody>';
 
         if (self::userHasSecret($user->ID)) {
-            echo '<tr><th scope="row">' . esc_html__('Status', 'gratis-security') . '</th><td>';
-            echo '<p><strong>' . esc_html__('Enabled — an authentication code is required when you log in.', 'gratis-security') . '</strong></p>';
-            wp_nonce_field('gratis_2fa_profile', 'gratis_2fa_nonce');
-            echo '<label><input type="checkbox" name="gratis_2fa_disable" value="1" /> ' . esc_html__('Disable two-factor authentication for my account', 'gratis-security') . '</label>';
+            echo '<tr><th scope="row">' . esc_html__('Status', 'juslintek-security') . '</th><td>';
+            echo '<p><strong>' . esc_html__('Enabled — an authentication code is required when you log in.', 'juslintek-security') . '</strong></p>';
+            wp_nonce_field('juslintek_2fa_profile', 'juslintek_2fa_nonce');
+            echo '<label><input type="checkbox" name="juslintek_2fa_disable" value="1" /> ' . esc_html__('Disable two-factor authentication for my account', 'juslintek-security') . '</label>';
             echo '</td></tr>';
         } else {
             $secret = self::pendingSecret($user->ID);
             $uri    = self::provisioningUri($user, $secret);
-            echo '<tr><th scope="row">' . esc_html__('Set up', 'gratis-security') . '</th><td>';
-            echo '<p>' . esc_html__('Add this key to an authenticator app (Google Authenticator, Aegis, 1Password, …), then enter the current 6-digit code and save your profile to activate.', 'gratis-security') . '</p>';
-            echo '<p><strong>' . esc_html__('Manual key:', 'gratis-security') . '</strong> <code>' . esc_html($secret) . '</code></p>';
-            echo '<p><strong>' . esc_html__('Setup URI:', 'gratis-security') . '</strong> <code>' . esc_html($uri) . '</code></p>';
-            wp_nonce_field('gratis_2fa_profile', 'gratis_2fa_nonce');
-            echo '<p><label for="gratis_2fa_activate_code">' . esc_html__('Verification code', 'gratis-security') . '</label><br />';
-            echo '<input type="text" id="gratis_2fa_activate_code" name="gratis_2fa_activate_code" value="" class="regular-text" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]*" /></p>';
+            echo '<tr><th scope="row">' . esc_html__('Set up', 'juslintek-security') . '</th><td>';
+            echo '<p>' . esc_html__('Add this key to an authenticator app (Google Authenticator, Aegis, 1Password, …), then enter the current 6-digit code and save your profile to activate.', 'juslintek-security') . '</p>';
+            echo '<p><strong>' . esc_html__('Manual key:', 'juslintek-security') . '</strong> <code>' . esc_html($secret) . '</code></p>';
+            echo '<p><strong>' . esc_html__('Setup URI:', 'juslintek-security') . '</strong> <code>' . esc_html($uri) . '</code></p>';
+            wp_nonce_field('juslintek_2fa_profile', 'juslintek_2fa_nonce');
+            echo '<p><label for="juslintek_2fa_activate_code">' . esc_html__('Verification code', 'juslintek-security') . '</label><br />';
+            echo '<input type="text" id="juslintek_2fa_activate_code" name="juslintek_2fa_activate_code" value="" class="regular-text" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]*" /></p>';
             echo '</td></tr>';
         }
 
@@ -276,20 +276,20 @@ final class TwoFactor {
         if (get_current_user_id() !== $user_id || !current_user_can('manage_options') || !user_can($user_id, 'manage_options')) {
             return;
         }
-        if (!isset($_POST['gratis_2fa_nonce'])
-            || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['gratis_2fa_nonce'])), 'gratis_2fa_profile')
+        if (!isset($_POST['juslintek_2fa_nonce'])
+            || !wp_verify_nonce(sanitize_text_field(wp_unslash($_POST['juslintek_2fa_nonce'])), 'juslintek_2fa_profile')
         ) {
             return;
         }
 
         // Disable path.
-        if (!empty($_POST['gratis_2fa_disable'])) {
+        if (!empty($_POST['juslintek_2fa_disable'])) {
             self::clearForUser($user_id);
             return;
         }
 
         // Activation path: confirm a current code against the pending secret.
-        $raw_code = isset($_POST['gratis_2fa_activate_code']) ? sanitize_text_field(wp_unslash($_POST['gratis_2fa_activate_code'])) : '';
+        $raw_code = isset($_POST['juslintek_2fa_activate_code']) ? sanitize_text_field(wp_unslash($_POST['juslintek_2fa_activate_code'])) : '';
         $code     = (string) preg_replace('/\D/', '', $raw_code);
         if ('' === $code) {
             return; // Nothing to activate.

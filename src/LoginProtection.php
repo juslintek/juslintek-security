@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 
-namespace Gratis\Security;
+namespace Juslintek\Security;
 
 defined('ABSPATH') || exit;
 
@@ -12,7 +12,7 @@ defined('ABSPATH') || exit;
 final class LoginProtection {
 
     /** Transient key prefix for per-IP attempt counters. */
-    private const PREFIX = 'gratis_sec_login_';
+    private const PREFIX = 'juslintek_sec_login_';
 
     /**
      * Register login hooks.
@@ -44,10 +44,10 @@ final class LoginProtection {
         if ($state['count'] >= $max && $state['until'] > time()) {
             $minutes = (int) ceil(($state['until'] - time()) / 60);
             return new \WP_Error(
-                'gratis_security_locked',
+                'juslintek_security_locked',
                 sprintf(
                     /* translators: %d: minutes remaining. */
-                    esc_html__('Too many failed login attempts. Try again in %d minute(s).', 'gratis-security'),
+                    esc_html__('Too many failed login attempts. Try again in %d minute(s).', 'juslintek-security'),
                     absint(max(1, $minutes))
                 )
             );

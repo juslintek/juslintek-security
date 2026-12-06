@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 
-namespace Gratis\Security;
+namespace Juslintek\Security;
 
 defined('ABSPATH') || exit;
 
@@ -66,7 +66,7 @@ final class Headers {
          *
          * @param array<string,string> $headers Map of header name => value.
          */
-        $headers = apply_filters('gratis_security_headers', $headers);
+        $headers = apply_filters('juslintek_security_headers', $headers);
 
         return is_array($headers) ? $headers : [];
     }

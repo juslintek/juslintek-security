@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 
-namespace Gratis\Security;
+namespace Juslintek\Security;
 
 defined('ABSPATH') || exit;
 
@@ -62,6 +62,7 @@ final class WAF {
             @unlink($file); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.unlink_unlink -- Low-level local filesystem/OS security operation.
         }
         if (function_exists('delete_option')) {
+            delete_option('juslintek_security_blocks');
             delete_option('gratis_security_blocks');
         }
     }

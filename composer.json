@@ -1,7 +1,7 @@
 {
-  "name": "vialietuva/gratis-security",
-  "version": "1.0.0",
-  "description": "Gratis Security: Web Application Firewall, SIMD-accelerated File Integrity Monitoring, and Red Hat Server Shield.",
+  "name": "juslintek/juslintek-security",
+  "version": "2.0.0",
+  "description": "Juslintek Security: Web application firewall, login rate limiting, security headers, file-integrity monitoring, malware scanning, and TOTP 2FA.",
   "type": "wordpress-plugin",
   "license": "GPL-2.0-or-later",
   "authors": [
@@ -11,6 +11,6 @@
     }
   ],
   "extra": {
-    "installer-name": "gratis-security"
+    "installer-name": "juslintek-security"
   }
 }

@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 
-namespace Gratis\Security;
+namespace Juslintek\Security;
 
 defined('ABSPATH') || exit;
 
@@ -52,16 +52,6 @@ final class ServerInspector {
                 $selinux = 'enforcing';
             } elseif ('0' === $enforce) {
                 $selinux = 'permissive';
-            }
-        } elseif (FileIntegrity::is_shell_available()) {
-            $out = @shell_exec('getenforce 2>/dev/null'); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec,WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level local filesystem/OS security operation.
-            if (is_string($out) && '' !== trim($out)) {
-                $val = strtolower(trim($out));
-                if (in_array($val, ['enforcing', 'permissive', 'disabled'], true)) {
-                    $selinux = $val;
-                }
-            } elseif (PHP_OS_FAMILY === 'Linux' && !@is_dir('/sys/fs/selinux')) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
-                $selinux = 'disabled';
             }
         } elseif (PHP_OS_FAMILY === 'Linux' && !@is_dir('/sys/fs/selinux')) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
             $selinux = 'disabled';
@@ -235,7 +225,7 @@ final class ServerInspector {
     }
 
     /**
-     * Parse and validate a systemd gratis-fim.service unit file.
+     * Parse and validate a systemd juslintek-fim.service unit file.
      *
      * @return array<string,mixed>
      */
@@ -308,7 +298,7 @@ final class ServerInspector {
     }
 
     /**
-     * Parse and validate auditd rules from auditctl -l or /etc/audit/rules.d/gratis-fim.rules.
+     * Parse and validate auditd rules from auditctl or /etc/audit/rules.d/juslintek-fim.rules.
      *
      * @return array<string,mixed>
      */
@@ -321,7 +311,7 @@ final class ServerInspector {
             if ('' === $line || str_starts_with($line, '#')) {
                 continue;
             }
-            $matches_key  = str_contains($line, 'gratis_fim');
+            $matches_key = str_contains($line, 'juslintek_fim') || str_contains($line, 'gratis_fim');
             $matches_dir  = str_contains($line, $expected_web_dir)
                 || (is_string($real_web) && '' !== $real_web && str_contains($line, $real_web));
 
@@ -356,7 +346,7 @@ final class ServerInspector {
 
         $issues = [];
         if ($is_legacy_watch) {
-            $issues[] = 'Legacy -w watch rule detected; migrate to modern -a always,exit -F dir=... -F perm=wa -F key=gratis_fim';
+            $issues[] = 'Legacy -w watch rule detected; migrate to modern -a always,exit -F dir=... -F perm=wa -F key=juslintek_fim';
         }
         if ($has_rule && !$matches_path) {
             $issues[] = "Audit rule path does not match current web directory ({$expected_web_dir})";
@@ -373,11 +363,12 @@ final class ServerInspector {
     }
 
     /**
-     * Detect running inotifywait processes without requiring shell if /proc is readable.
+     * Detect running inotifywait processes in pure PHP when /proc is readable.
      *
      * @return array<int,array<string,mixed>>
      */
-    public static function detect_processes(string $expected_web_dir, bool $can_shell): array {
+    public static function detect_processes(string $expected_web_dir, bool $can_shell = false): array {
+        unset($can_shell);
         $real_web  = @realpath($expected_web_dir); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
         $processes = [];
 
@@ -422,33 +413,6 @@ final class ServerInspector {
                     $processes[] = [
                         'pid'             => (int) $entry,
                         'user'            => $user,
-                        'cmd'             => $cmd,
-                        'matches_web_dir' => $matches,
-                    ];
-                }
-            }
-        }
-
-        if (empty($processes) && $can_shell) {
-            $ps_out = @shell_exec('ps -eo pid=,user=,args= 2>/dev/null'); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec,WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level local filesystem/OS security operation.
-            if (is_string($ps_out) && '' !== trim($ps_out)) {
-                foreach (preg_split('/\r?\n/', trim($ps_out)) ?: [] as $line) {
-                    if (1 !== preg_match('/^\s*(\d+)\s+(\S+)\s+(.+)$/', $line, $m)) {
-                        continue;
-                    }
-                    $cmd = trim($m[3]);
-                    if (!str_contains($cmd, 'inotifywait')) {
-                        continue;
-                    }
-                    if (str_contains($cmd, 'grep') || str_starts_with($cmd, 'sh -c ')) {
-                        continue;
-                    }
-                    $matches = str_contains($cmd, $expected_web_dir)
-                        || (is_string($real_web) && '' !== $real_web && str_contains($cmd, $real_web));
-
-                    $processes[] = [
-                        'pid'             => (int) $m[1],
-                        'user'            => $m[2],
                         'cmd'             => $cmd,
                         'matches_web_dir' => $matches,
                     ];
@@ -560,10 +524,10 @@ final class ServerInspector {
         $file_analysis   = (array) ($services['auditd']['rules_file_analysis'] ?? []);
         $has_legacy_rule = !empty($kernel_analysis['is_legacy_watch']) || !empty($file_analysis['is_legacy_watch']);
         if ($has_legacy_rule) {
-            $auditd_lines[] = 'sudo auditctl -W ' . escapeshellarg($web_dir) . ' -p wa -k gratis_fim';
+            $auditd_lines[] = 'sudo auditctl -W ' . escapeshellarg($web_dir) . ' -p wa -k juslintek_fim';
         }
-        $audit_rule     = "-a always,exit -F arch={$audit_arch} -F dir={$web_dir} -F perm=wa -F key=gratis_fim";
-        $auditd_lines[] = 'echo ' . escapeshellarg($audit_rule) . ' | sudo tee /etc/audit/rules.d/gratis-fim.rules';
+        $audit_rule     = "-a always,exit -F arch={$audit_arch} -F dir={$web_dir} -F perm=wa -F key=juslintek_fim";
+        $auditd_lines[] = 'echo ' . escapeshellarg($audit_rule) . ' | sudo tee /etc/audit/rules.d/juslintek-fim.rules';
         $auditd_lines[] = 'sudo augenrules --load';
         $auditd_lines[] = 'sudo auditctl -l';
         $auditd_cmd     = implode("\n", $auditd_lines);
@@ -579,7 +543,7 @@ final class ServerInspector {
 
         $unit_lines = [
             '[Unit]',
-            'Description=Gratis Security File Integrity Monitor',
+            'Description=Juslintek Security File Integrity Monitor',
             'After=network.target',
             '',
             '[Service]',
@@ -627,38 +591,38 @@ final class ServerInspector {
             $log_setup[] = 'sudo chmod 644 ' . escapeshellarg($log_path);
         }
 
-        $inotify_setup = "sudo tee /etc/systemd/system/gratis-fim.service << 'EOF'\n"
+        $inotify_setup = "sudo tee /etc/systemd/system/juslintek-fim.service << 'EOF'\n"
             . $service_content
             . "EOF\n\n"
             . implode("\n", $log_setup) . "\n"
             . "sudo systemctl daemon-reload\n"
-            . "sudo systemctl enable gratis-fim\n"
-            . "sudo systemctl restart gratis-fim\n"
-            . 'sudo systemctl status gratis-fim';
+            . "sudo systemctl enable juslintek-fim\n"
+            . "sudo systemctl restart juslintek-fim\n"
+            . 'sudo systemctl status juslintek-fim';
 
         // Cron command (trail every 5 minutes)
         $wp_bin = !empty($tools['wp']['path']) ? (string) $tools['wp']['path'] : 'wp';
         $cron_user = ('' !== $runtime_user && 'unknown' !== $runtime_user) ? $runtime_user : 'root';
         $cron_line = sprintf(
-            '*/5 * * * * %s %s --path=%s gratis-security fim trail >/dev/null 2>&1',
+            '*/5 * * * * %s %s --path=%s juslintek-security fim trail >/dev/null 2>&1',
             $cron_user,
             $wp_bin,
             $wp_path
         );
-        $cron_cmd = 'echo ' . escapeshellarg($cron_line) . " | sudo tee /etc/cron.d/gratis-security\n"
-            . 'sudo chmod 644 /etc/cron.d/gratis-security';
+        $cron_cmd = 'echo ' . escapeshellarg($cron_line) . " | sudo tee /etc/cron.d/juslintek-security\n"
+            . 'sudo chmod 644 /etc/cron.d/juslintek-security';
 
-        $deploy_hook = 'sudo augenrules --load && sudo systemctl restart gratis-fim';
+        $deploy_hook = 'sudo augenrules --load && sudo systemctl restart juslintek-fim';
 
         $aide_setup = self::build_aide_command($family, $pkg_name);
 
         $path_flag = ' --path=' . escapeshellarg($wp_path);
-        $wpcli_cmd = "wp gratis-security fim wizard{$path_flag}\n"
-            . "wp gratis-security fim trail{$path_flag}\n"
-            . "wp gratis-security fim detections{$path_flag}\n"
-            . "wp gratis-security fim scan{$path_flag}\n"
-            . "wp gratis-security fim status{$path_flag}\n"
-            . "wp gratis-security fim diff <file-path>{$path_flag}";
+        $wpcli_cmd = "wp juslintek-security fim wizard{$path_flag}\n"
+            . "wp juslintek-security fim trail{$path_flag}\n"
+            . "wp juslintek-security fim detections{$path_flag}\n"
+            . "wp juslintek-security fim scan{$path_flag}\n"
+            . "wp juslintek-security fim status{$path_flag}\n"
+            . "wp juslintek-security fim diff <file-path>{$path_flag}";
 
         $steps = self::build_wizard_steps(
             $inspection,
@@ -693,8 +657,8 @@ final class ServerInspector {
      */
     private static function resolve_network_storage_dir(?string $storage_dir = null): string {
         $dir = str_replace('\\', '/', $storage_dir ?? FileIntegrity::get_storage_dir());
-        if (1 === preg_match('#^(.*)/sites/\d+/gratis-security/?$#', $dir, $matches)) {
-            return rtrim($matches[1], '/') . '/gratis-security';
+        if (1 === preg_match('#^(.*)/sites/\d+/(?:juslintek|gratis)-security/?$#', $dir, $matches)) {
+            return rtrim($matches[1], '/') . '/' . FileIntegrity::STORAGE_DIR;
         }
         return rtrim($dir, '/');
     }
@@ -758,9 +722,9 @@ final class ServerInspector {
             'probed_at'  => (string) ($data['probed_at'] ?? gmdate('c')),
             'timestamp'  => (int) ($data['timestamp'] ?? time()),
             'sapi'       => (string) ($data['sapi'] ?? PHP_SAPI),
-            'auditd'     => (array) ($data['auditd'] ?? []),
-            'gratis_fim' => (array) ($data['gratis_fim'] ?? []),
-            'processes'  => (array) ($data['processes'] ?? []),
+            'auditd'        => (array) ($data['auditd'] ?? []),
+            'juslintek_fim' => (array) ($data['juslintek_fim'] ?? $data['gratis_fim'] ?? []),
+            'processes'     => (array) ($data['processes'] ?? []),
         ];
         $json = FileIntegrity::simd_encode($payload);
 
@@ -838,14 +802,14 @@ final class ServerInspector {
         $web_dir   = self::get_web_dir();
         $processes = self::detect_processes($web_dir, $can_shell);
         $auditd    = self::inspect_auditd($tools, $web_dir, $can_shell, $selinux);
-        $fim_svc   = self::inspect_gratis_fim_service($tools, $web_dir, $processes, $can_shell, $selinux);
+        $fim_svc   = self::inspect_fim_service($tools, $web_dir, $processes, $can_shell, $selinux);
 
         if (empty($auditd['dbus_denied']) || empty($fim_svc['dbus_denied'])) {
             self::save_probe_snapshot(
                 [
-                    'auditd'     => $auditd,
-                    'gratis_fim' => $fim_svc,
-                    'processes'  => $processes,
+                    'auditd'        => $auditd,
+                    'juslintek_fim' => $fim_svc,
+                    'processes'     => $processes,
                 ],
                 $storage_dir
             );
@@ -925,7 +889,7 @@ final class ServerInspector {
 
         $processes = self::detect_processes($web_dir, $can_shell);
         $auditd    = self::inspect_auditd($tools, $web_dir, $can_shell, $selinux, $snapshot);
-        $fim_svc   = self::inspect_gratis_fim_service($tools, $web_dir, $processes, $can_shell, $selinux, $snapshot, $log_readable);
+        $fim_svc   = self::inspect_fim_service($tools, $web_dir, $processes, $can_shell, $selinux, $snapshot, $log_readable);
         if (empty($processes) && !empty($fim_svc['verified_via_probe']) && is_array($snapshot) && !empty($snapshot['processes']) && is_array($snapshot['processes'])) {
             $processes = $snapshot['processes'];
         }
@@ -935,9 +899,9 @@ final class ServerInspector {
         if ('cli' === PHP_SAPI && (empty($auditd['dbus_denied']) || empty($fim_svc['dbus_denied']))) {
             self::save_probe_snapshot(
                 [
-                    'auditd'     => $auditd,
-                    'gratis_fim' => $fim_svc,
-                    'processes'  => $processes,
+                    'auditd'        => $auditd,
+                    'juslintek_fim' => $fim_svc,
+                    'processes'     => $processes,
                 ],
                 $storage_dir
             );
@@ -962,8 +926,8 @@ final class ServerInspector {
             ],
             'processes'  => $processes,
             'services'   => [
-                'auditd'     => $auditd,
-                'gratis_fim' => $fim_svc,
+                'auditd'        => $auditd,
+                'juslintek_fim' => $fim_svc,
             ],
             'manifests'  => $manifests,
             'cron'       => $cron,
@@ -977,24 +941,16 @@ final class ServerInspector {
     }
 
     /**
+     * Probe executable binary existence using candidate paths and PATH in pure PHP.
+     *
      * @param array<int,string> $candidate_paths
      * @return array{available:bool,path:string}
      */
-    private static function probe_binary(string $name, array $candidate_paths, bool $can_shell): array {
-        foreach ($candidate_paths as $path) {
-            if ('' !== $path && @is_executable($path)) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
-                return ['available' => true, 'path' => $path];
-            }
-        }
-        if ($can_shell) {
-            $which_cmd = (PHP_OS === 'WINNT') ? 'where' : 'which';
-            $out = @shell_exec($which_cmd . ' ' . escapeshellarg($name) . ' 2>/dev/null'); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec,WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level local filesystem/OS security operation.
-            if (is_string($out) && '' !== trim($out)) {
-                $first = trim((string) strtok(trim($out), "\n"));
-                if ('' !== $first) {
-                    return ['available' => true, 'path' => $first];
-                }
-            }
+    private static function probe_binary(string $name, array $candidate_paths, bool $can_shell = false): array {
+        unset($can_shell);
+        $found = FileIntegrity::find_executable_path($name, $candidate_paths);
+        if ('' !== $found) {
+            return ['available' => true, 'path' => $found];
         }
         return ['available' => false, 'path' => ''];
     }
@@ -1005,23 +961,16 @@ final class ServerInspector {
      * @return array<string,mixed>
      */
     private static function inspect_auditd(array $tools, string $web_dir, bool $can_shell, string $selinux = 'unknown', ?array $snapshot = null): array {
+        unset($can_shell, $selinux);
         $installed   = !empty($tools['auditctl']['available']);
-        $active      = false;
-        $svc_state   = 'unknown';
+        $active      = @file_exists('/run/auditd.pid') || @file_exists('/var/run/auditd.pid'); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
+        $svc_state   = $active ? 'active' : 'unknown';
         $dbus_denied = false;
 
-        if ($can_shell && !empty($tools['systemctl']['available'])) {
-            $out     = @shell_exec('systemctl is-active auditd 2>&1'); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec,WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level local filesystem/OS security operation.
-            $trimmed = is_string($out) ? trim($out) : '';
-            if (self::is_dbus_denied($trimmed) || ('' === $trimmed && 'enforcing' === $selinux && 'cli' !== PHP_SAPI)) {
-                $dbus_denied = true;
-            } elseif ('' !== $trimmed) {
-                $svc_state = $trimmed;
-                $active    = ('active' === $svc_state);
-            }
+        $rules_file = '/etc/audit/rules.d/juslintek-fim.rules';
+        if (!@is_readable($rules_file) && @is_readable('/etc/audit/rules.d/gratis-fim.rules')) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
+            $rules_file = '/etc/audit/rules.d/gratis-fim.rules';
         }
-
-        $rules_file = '/etc/audit/rules.d/gratis-fim.rules';
         $rules_file_readable = @is_readable($rules_file); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
         $rules_file_analysis = null;
         if ($rules_file_readable) {
@@ -1031,22 +980,14 @@ final class ServerInspector {
 
         $kernel_checked  = false;
         $kernel_analysis = null;
-        if ($can_shell && $installed) {
-            $auditctl_bin = (string) ($tools['auditctl']['path'] ?? 'auditctl');
-            $out = @shell_exec(escapeshellarg($auditctl_bin) . ' -l 2>&1'); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec,WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level local filesystem/OS security operation.
-            if (is_string($out) && '' !== trim($out) && !str_contains(strtolower($out), 'must be root') && !self::is_dbus_denied($out)) {
-                $kernel_checked  = true;
-                $kernel_analysis = self::analyze_audit_rules($out, $web_dir);
-            }
-        }
 
         $used_snapshot = false;
-        if ($dbus_denied && is_array($snapshot) && !empty($snapshot['auditd']) && is_array($snapshot['auditd'])) {
+        if (is_array($snapshot) && !empty($snapshot['auditd']) && is_array($snapshot['auditd'])) {
             $snap_audit = $snapshot['auditd'];
             if (empty($snap_audit['dbus_denied']) && ('unknown' !== ($snap_audit['service_state'] ?? 'unknown') || !empty($snap_audit['active']))) {
-                $active    = !empty($snap_audit['active']);
-                $svc_state = (string) ($snap_audit['service_state'] ?? 'unknown');
-                if (!$kernel_checked && !empty($snap_audit['kernel_rules_checked'])) {
+                $active    = $active || !empty($snap_audit['active']);
+                $svc_state = (string) ($snap_audit['service_state'] ?? $svc_state);
+                if (!empty($snap_audit['kernel_rules_checked'])) {
                     $kernel_checked  = true;
                     $kernel_analysis = is_array($snap_audit['kernel_rules_analysis'] ?? null) ? $snap_audit['kernel_rules_analysis'] : null;
                 }
@@ -1058,26 +999,23 @@ final class ServerInspector {
             }
         }
 
-        $status  = 'missing';
-        $summary = 'auditd is not installed';
+        $status          = 'missing';
+        $summary         = 'auditd is not installed';
         $active_analysis = $kernel_analysis ?? $rules_file_analysis;
 
-        if ($installed && $dbus_denied && !$used_snapshot) {
-            $status  = 'unverifiable';
-            $summary = 'SELinux enforcing (httpd_t) blocks systemctl/auditctl in PHP-FPM; verify via CLI (wp gratis-security wizard) or cron';
-        } elseif ($installed && $active) {
+        if ($installed && ($active || $rules_file_readable)) {
             if (is_array($active_analysis) && !empty($active_analysis['has_rule']) && empty($active_analysis['issues'])) {
                 $status  = 'ok';
-                $summary = 'auditd active with valid gratis_fim rule';
+                $summary = $active ? 'auditd active with valid juslintek_fim rule' : 'auditd rule configured in ' . basename($rules_file);
             } elseif (is_array($active_analysis) && !empty($active_analysis['has_rule'])) {
                 $status  = 'warn';
                 $summary = implode('; ', $active_analysis['issues']);
             } elseif (!$kernel_checked && !$rules_file_readable) {
                 $status  = 'unverifiable';
-                $summary = 'auditd is active, but rules cannot be read as non-root PHP user';
+                $summary = 'auditd detected, but rules cannot be read as non-root PHP user';
             } else {
                 $status  = 'warn';
-                $summary = 'auditd is active, but no gratis_fim rule was found';
+                $summary = 'auditd detected, but no juslintek_fim rule was found';
             }
         } elseif ($installed) {
             $status  = 'warn';
@@ -1110,7 +1048,7 @@ final class ServerInspector {
      * @param array<string,mixed>|null       $snapshot
      * @return array<string,mixed>
      */
-    private static function inspect_gratis_fim_service(
+    private static function inspect_fim_service(
         array $tools,
         string $web_dir,
         array $processes,
@@ -1119,122 +1057,93 @@ final class ServerInspector {
         ?array $snapshot = null,
         bool $log_readable = false
     ): array {
-        $unit_path   = '/etc/systemd/system/gratis-fim.service';
-        $unit_exists = @file_exists($unit_path); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
+        unset($tools, $can_shell, $selinux);
+        $unit_path = '/etc/systemd/system/juslintek-fim.service';
+        if (!@file_exists($unit_path) && @file_exists('/etc/systemd/system/gratis-fim.service')) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
+            $unit_path = '/etc/systemd/system/gratis-fim.service';
+        }
+        $unit_exists   = @file_exists($unit_path); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
         $unit_analysis = null;
         $unit_user     = '';
 
         if ($unit_exists && @is_readable($unit_path)) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
-            $raw = (string) @file_get_contents($unit_path); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Low-level local filesystem/OS security operation.
+            $raw           = (string) @file_get_contents($unit_path); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged,WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Low-level local filesystem/OS security operation.
             $unit_analysis = self::analyze_systemd_unit($raw, $web_dir);
             $unit_user     = (string) ($unit_analysis['user'] ?? '');
         }
 
-        $load_state   = 'unknown';
+        $load_state   = $unit_exists ? 'loaded' : 'unknown';
         $active_state = 'unknown';
         $sub_state    = 'unknown';
         $main_pid     = 0;
         $dbus_denied  = false;
 
-        if ($can_shell && !empty($tools['systemctl']['available'])) {
-            $show    = @shell_exec('systemctl show gratis-fim.service --property=LoadState,ActiveState,SubState,MainPID,User --no-pager 2>&1'); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec,WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level local filesystem/OS security operation.
-            $trimmed = is_string($show) ? trim($show) : '';
-            if (self::is_dbus_denied($trimmed) || ('' === $trimmed && 'enforcing' === $selinux && 'cli' !== PHP_SAPI)) {
-                $dbus_denied = true;
-            } elseif ('' !== $trimmed) {
-                foreach (preg_split('/\r?\n/', $trimmed) ?: [] as $line) {
-                    if (!str_contains($line, '=')) {
-                        continue;
-                    }
-                    [$k, $v] = explode('=', $line, 2);
-                    $v = trim($v);
-                    if ('LoadState' === $k) {
-                        $load_state = $v;
-                        if ('loaded' === $v) {
-                            $unit_exists = true;
-                        }
-                    } elseif ('ActiveState' === $k) {
-                        $active_state = $v;
-                    } elseif ('SubState' === $k) {
-                        $sub_state = $v;
-                    } elseif ('MainPID' === $k) {
-                        $main_pid = (int) $v;
-                    } elseif ('User' === $k && '' === $unit_user && '' !== $v) {
-                        $unit_user = $v;
-                    }
-                }
-            }
-        }
-
         $used_snapshot = false;
-        if ($dbus_denied && is_array($snapshot) && !empty($snapshot['gratis_fim']) && is_array($snapshot['gratis_fim'])) {
-            $snap_fim = $snapshot['gratis_fim'];
-            if (
-                empty($snap_fim['dbus_denied'])
-                && (
+        $snap_fim      = null;
+        if (is_array($snapshot)) {
+            $snap_fim = $snapshot['juslintek_fim'] ?? ($snapshot['gratis_fim'] ?? null);
+            if (is_array($snap_fim) && empty($snap_fim['dbus_denied'])) {
+                if (
                     'unknown' !== ($snap_fim['load_state'] ?? 'unknown')
                     || 'unknown' !== ($snap_fim['active_state'] ?? 'unknown')
                     || !empty($snap_fim['process_running'])
                     || !empty($snapshot['processes'])
-                )
-            ) {
-                $load_state   = (string) ($snap_fim['load_state'] ?? $load_state);
-                $active_state = (string) ($snap_fim['active_state'] ?? $active_state);
-                $sub_state    = (string) ($snap_fim['sub_state'] ?? $sub_state);
-                $main_pid     = (int) ($snap_fim['main_pid'] ?? $main_pid);
-                if (!empty($snap_fim['unit_exists'])) {
-                    $unit_exists = true;
+                ) {
+                    $load_state   = (string) ($snap_fim['load_state'] ?? $load_state);
+                    $active_state = (string) ($snap_fim['active_state'] ?? $active_state);
+                    $sub_state    = (string) ($snap_fim['sub_state'] ?? $sub_state);
+                    $main_pid     = (int) ($snap_fim['main_pid'] ?? $main_pid);
+                    if (!empty($snap_fim['unit_exists'])) {
+                        $unit_exists = true;
+                    }
+                    if ('' === $unit_user && !empty($snap_fim['unit_user'])) {
+                        $unit_user = (string) $snap_fim['unit_user'];
+                    }
+                    if (null === $unit_analysis && is_array($snap_fim['unit_analysis'] ?? null)) {
+                        $unit_analysis = $snap_fim['unit_analysis'];
+                    }
+                    if (empty($processes) && !empty($snapshot['processes']) && is_array($snapshot['processes'])) {
+                        $processes = $snapshot['processes'];
+                    }
+                    $used_snapshot = true;
                 }
-                if ('' === $unit_user && !empty($snap_fim['unit_user'])) {
-                    $unit_user = (string) $snap_fim['unit_user'];
-                }
-                if (null === $unit_analysis && is_array($snap_fim['unit_analysis'] ?? null)) {
-                    $unit_analysis = $snap_fim['unit_analysis'];
-                }
-                if (empty($processes) && !empty($snapshot['processes']) && is_array($snapshot['processes'])) {
-                    $processes = $snapshot['processes'];
-                }
-                $used_snapshot = true;
             }
         }
 
-        $process_running = !empty($processes) || $main_pid > 0 || ($used_snapshot && !empty($snapshot['gratis_fim']['process_running']));
-        $status  = 'missing';
-        $summary = 'gratis-fim.service not configured';
+        if (!empty($processes) && 0 === $main_pid) {
+            $main_pid     = (int) ($processes[0]['pid'] ?? 0);
+            $active_state = 'active';
+            $sub_state    = 'running';
+        }
 
-        if ('active' === $active_state && 'running' === $sub_state) {
+        $process_running = !empty($processes) || $main_pid > 0 || ($used_snapshot && is_array($snap_fim) && !empty($snap_fim['process_running']));
+        $status          = 'missing';
+        $summary         = 'juslintek-fim.service not configured';
+
+        if ('active' === $active_state && 'running' === $sub_state && !$process_running) {
             if (is_array($unit_analysis) && !empty($unit_analysis['issues'])) {
                 $status  = 'warn';
                 $summary = 'Service active with unit warnings: ' . implode('; ', $unit_analysis['issues']);
             } else {
                 $status  = 'ok';
-                $summary = 'gratis-fim.service active (running)';
+                $summary = 'juslintek-fim.service active (running)';
             }
         } elseif ($process_running) {
             $matching = array_filter($processes, static fn(array $p): bool => !empty($p['matches_web_dir']));
-            $status   = !empty($matching) ? 'ok' : 'warn';
-            $summary  = !empty($matching)
+            $status   = (!empty($matching) || empty($processes)) ? 'ok' : 'warn';
+            $summary  = !empty($matching) || empty($processes)
                 ? 'inotifywait process running for web directory'
                 : 'inotifywait process running, but watched path does not match web directory';
-        } elseif ($dbus_denied && !$used_snapshot) {
-            if ($unit_exists && is_array($unit_analysis) && !empty($unit_analysis['issues'])) {
+        } elseif ($unit_exists) {
+            if (is_array($unit_analysis) && !empty($unit_analysis['issues'])) {
                 $status  = 'warn';
                 $summary = 'Unit warnings: ' . implode('; ', $unit_analysis['issues']);
-            } elseif ($unit_exists && is_array($unit_analysis) && empty($unit_analysis['issues']) && $log_readable) {
+            } elseif (is_array($unit_analysis) && $log_readable) {
                 $status  = 'ok';
-                $summary = 'Unit valid and event log readable (systemd status hidden by SELinux httpd_t)';
-            } elseif ($unit_exists) {
-                $status  = 'unverifiable';
-                $summary = 'Unit exists, but SELinux enforcing (httpd_t) blocks systemctl D-Bus in PHP-FPM';
+                $summary = 'Unit valid and event log readable';
             } else {
                 $status  = 'unverifiable';
-                $summary = 'SELinux enforcing (httpd_t) blocks systemctl D-Bus in PHP-FPM; verify via CLI (wp gratis-security wizard) or cron';
-            }
-        } elseif ($unit_exists || 'loaded' === $load_state) {
-            $status  = 'warn';
-            $summary = "Unit exists (state: {$active_state}/{$sub_state})";
-            if (is_array($unit_analysis) && !empty($unit_analysis['issues'])) {
-                $summary .= ' - ' . implode('; ', $unit_analysis['issues']);
+                $summary = 'Unit exists (verify service state via CLI or cron)';
             }
         }
 
@@ -1264,6 +1173,7 @@ final class ServerInspector {
      * @return array<string,mixed>
      */
     private static function inspect_manifests(string $root_dir, array $tools, bool $can_shell): array {
+        unset($tools, $can_shell);
         $source   = @file_exists($root_dir . '/SOURCE-MANIFEST.sha256') ? ($root_dir . '/SOURCE-MANIFEST.sha256') : null; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
         $composer = @file_exists($root_dir . '/COMPOSER-MANIFEST.sha256') ? ($root_dir . '/COMPOSER-MANIFEST.sha256') : null; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
 
@@ -1273,11 +1183,8 @@ final class ServerInspector {
             if ('' !== $rev_raw) {
                 $revision = $rev_raw;
             }
-        } elseif ($can_shell && !empty($tools['git']['available']) && @is_dir($root_dir . '/.git')) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
-            $git_rev = @shell_exec('cd ' . escapeshellarg($root_dir) . ' && git rev-parse --short HEAD 2>/dev/null'); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec,WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level local filesystem/OS security operation.
-            if (is_string($git_rev) && '' !== trim($git_rev)) {
-                $revision = trim($git_rev);
-            }
+        } elseif (@is_dir($root_dir . '/.git')) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
+            $revision = FileIntegrity::read_git_head_short($root_dir);
         }
 
         $has_manifests = (null !== $source);
@@ -1299,22 +1206,22 @@ final class ServerInspector {
     /**
      * @return array<string,mixed>
      */
-    private static function inspect_cron(bool $can_shell): array {
+    private static function inspect_cron(bool $can_shell = false): array {
+        unset($can_shell);
         $wp_scan  = function_exists('wp_next_scheduled') && (false !== wp_next_scheduled(FileIntegrity::CRON_HOOK));
         $wp_trail = function_exists('wp_next_scheduled') && (false !== wp_next_scheduled(EventMonitor::CRON_HOOK));
 
         $sys_cron_found = false;
-        $cron_paths = ['/etc/cron.d/gratis-security', '/etc/cron.d/gratis-fim'];
+        $cron_paths = [
+            '/etc/cron.d/juslintek-security',
+            '/etc/cron.d/juslintek-fim',
+            '/etc/cron.d/gratis-security',
+            '/etc/cron.d/gratis-fim',
+        ];
         foreach ($cron_paths as $cp) {
             if (@file_exists($cp)) { // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level filesystem or OS probe under open_basedir/SELinux.
                 $sys_cron_found = true;
                 break;
-            }
-        }
-        if (!$sys_cron_found && $can_shell) {
-            $crontab = @shell_exec('crontab -l 2>/dev/null'); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_shell_exec,WordPress.PHP.NoSilencedErrors.Discouraged -- Low-level local filesystem/OS security operation.
-            if (is_string($crontab) && str_contains($crontab, 'gratis-security')) {
-                $sys_cron_found = true;
             }
         }
 
@@ -1411,8 +1318,8 @@ final class ServerInspector {
                 'detail' => (string) $auditd['summary'],
             ],
             [
-                'id'     => 'gratis_fim',
-                'label'  => 'Realtime Service (gratis-fim)',
+                'id'     => 'juslintek_fim',
+                'label'  => 'Realtime Service (juslintek-fim)',
                 'status' => (string) $fim_svc['status'],
                 'detail' => (string) $fim_svc['summary'],
             ],
@@ -1614,8 +1521,8 @@ final class ServerInspector {
             'note'    => 'Uses modern -a always,exit syscall rule with detected architecture.',
         ];
 
-        // Step 3: gratis-fim.service
-        $fim_status_raw = (string) ($services['gratis_fim']['status'] ?? 'missing');
+        // Step 3: juslintek-fim.service
+        $fim_status_raw = (string) ($services['juslintek_fim']['status'] ?? $services['gratis_fim']['status'] ?? 'missing');
         $log_readable   = !empty($paths['event_log']['readable']);
         if ('ok' === $fim_status_raw && $log_readable) {
             $fim_step_status = 'done';
@@ -1626,9 +1533,9 @@ final class ServerInspector {
         }
         $steps[] = [
             'id'      => 'configure_service',
-            'title'   => 'Install gratis-fim systemd service',
+            'title'   => 'Install juslintek-fim systemd service',
             'status'  => $fim_step_status,
-            'reason'  => (string) ($services['gratis_fim']['summary'] ?? 'Real-time inotifywait JSONL event logger.'),
+            'reason'  => (string) ($services['juslintek_fim']['summary'] ?? $services['gratis_fim']['summary'] ?? 'Real-time inotifywait JSONL event logger.'),
             'command' => $inotify_setup,
             'note'    => 'Hardened unit with escaped systemd specifiers and pre-created log file.',
         ];

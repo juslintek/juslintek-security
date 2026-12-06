@@ -1,6 +1,6 @@
 <?php declare(strict_types=1);
 
-namespace Gratis\Security;
+namespace Juslintek\Security;
 
 defined('ABSPATH') || exit;
 
@@ -12,8 +12,8 @@ final class SignatureFeed {
 
     public const SIGNATURES_FILE   = 'signatures.json';
     public const IP_BLOCKLIST_FILE = 'ip-feed-blocklist.json';
-    public const CRON_HOOK         = 'gratis_security_signature_update_cron';
-    public const BUILTIN_VERSION   = '2026.11.23';
+    public const CRON_HOOK         = 'juslintek_security_signature_update_cron';
+    public const BUILTIN_VERSION   = '2026.12.03';
 
     private const MAX_PATTERN_LENGTH = 500;
     private const MAX_IP_FEED_LINES  = 10000;
@@ -390,6 +390,30 @@ final class SignatureFeed {
                 'pattern'    => '/\b(?:curl|wget)\s+[^\r\n]{5,200}\|\s*(?:ba)?sh\b/i',
                 'extensions' => ['sh', 'cgi', 'php'],
             ],
+            [
+                'id'         => 'mw_user_ini_prepend',
+                'category'   => 'persistence',
+                'severity'   => 'critical',
+                'label'      => 'Malicious auto_prepend_file / auto_append_file persistence',
+                'pattern'    => '/\bauto_(?:prepend|append)_file\b[^\r\n]{0,160}(?:\.php\b|uploads|php:\/\/)/i',
+                'extensions' => array_merge(['htaccess', 'ini'], $php_exts),
+            ],
+            [
+                'id'         => 'mw_mb_ereg_eval',
+                'category'   => 'execution',
+                'severity'   => 'critical',
+                'label'      => 'Obfuscated mb_ereg_replace or preg_filter /e code execution',
+                'pattern'    => '/\b(?:preg_filter\s*\(\s*[\'"][\/#~][^\/#~\r\n]{1,120}[\/#~][imsxu]*e[imsxu]*[\'"]|mb_eregi?_replace\s*\([^;\r\n]{1,160}[\'"][a-z]*e[a-z]*[\'"]\s*\)|(?:mb_ereg_replace_callback|preg_filter)\s*\([^;\r\n]{0,160}(?:base64_decode|gzinflate|str_rot13|\$_(?:POST|GET|COOKIE|REQUEST)))/i',
+                'extensions' => $php_exts,
+            ],
+            [
+                'id'         => 'mw_phar_deserialization_wrapper',
+                'category'   => 'execution',
+                'severity'   => 'critical',
+                'label'      => 'PHAR deserialization stream wrapper fed by superglobal or decode',
+                'pattern'    => '/\b(?:file_exists|is_dir|is_file|md5_file|sha1_file|filesize|stat|lstat)\s*\([^;\r\n]{0,120}phar:\/\/[^;\r\n]{0,120}(?:\$_(?:POST|GET|COOKIE|REQUEST|FILES)|base64_decode|urldecode|rawurldecode|hex2bin|gzinflate|str_rot13)/i',
+                'extensions' => $php_exts,
+            ],
         ];
 
         $request_rules = [
@@ -637,6 +661,38 @@ final class SignatureFeed {
                 'label'    => 'Exploit tool user-agent (Havij/Morfeus)',
                 'target'   => 'ua',
                 'pattern'  => '/\b(?:havij|morfeus)\b/i',
+            ],
+            [
+                'id'       => 'req_log4shell_jndi',
+                'category' => 'rce',
+                'severity' => 'critical',
+                'label'    => 'Log4Shell JNDI lookup injection attempt',
+                'target'   => 'all',
+                'pattern'  => '/\$\{\s*jndi\s*:\s*(?:ldap|ldaps|rmi|dns|iiop|http)/i',
+            ],
+            [
+                'id'       => 'req_ssrf_cloud_imds',
+                'category' => 'ssrf',
+                'severity' => 'critical',
+                'label'    => 'Cloud instance metadata SSRF probe',
+                'target'   => 'input',
+                'pattern'  => '/https?:\/\/(?:169\.254\.169\.254|metadata\.google\.internal|100\.100\.100\.200)(?:\/|:|\b)/i',
+            ],
+            [
+                'id'       => 'req_wp_user_enum_priv_esc',
+                'category' => 'priv_esc',
+                'severity' => 'high',
+                'label'    => 'WordPress REST user creation or administrator role escalation probe',
+                'target'   => 'all',
+                'pattern'  => '/(?:(?:wp-json\/)?wp\/v2\/users[\s\S]{0,500}(?:"role"\s*:\s*"administrator"|default_role=administrator)|action=wp_ajax[\s\S]{0,300}default_role=administrator)/i',
+            ],
+            [
+                'id'       => 'req_ssti_template_probe',
+                'category' => 'ssti',
+                'severity' => 'high',
+                'label'    => 'Server-side template injection arithmetic probe',
+                'target'   => 'input',
+                'pattern'  => '/\{\{\s*\d{1,5}\s*\*\s*\d{1,5}\s*\}\}|\$\{\s*\d{1,5}\s*\*\s*\d{1,5}\s*\}/',
             ],
         ];
 
@@ -892,14 +948,16 @@ final class SignatureFeed {
 
         $allow_insecure_http = !empty($options['allow_http']) && PHP_SAPI === 'cli';
 
+        $has_http = function_exists('wp_safe_remote_get');
+
         // 1. WordPress Core checksums cache refresh (best-effort, never fatal).
         $sync_wp = array_key_exists('sync_wp_checksums', $settings) ? (bool) $settings['sync_wp_checksums'] : true;
-        if ($sync_wp && function_exists('wp_remote_get')) {
+        if ($sync_wp && $has_http) {
             $sources['wp_checksums'] = self::refresh_wp_core_checksums($dir);
         } else {
             $sources['wp_checksums'] = [
                 'status' => 'skipped',
-                'reason' => $sync_wp ? 'wp_remote_get unavailable' : 'disabled',
+                'reason' => $sync_wp ? 'wp_safe_remote_get unavailable' : 'disabled',
             ];
         }
 
@@ -907,13 +965,14 @@ final class SignatureFeed {
         $feed_url   = trim((string) ($settings['signature_feed_url'] ?? ''));
         $feed_token = trim((string) ($settings['signature_feed_token'] ?? ''));
         $version    = self::BUILTIN_VERSION;
+        $bundle_ips = [];
 
         if ('' === $feed_url) {
             $sources['signature_feed'] = ['status' => 'skipped', 'reason' => 'not_configured'];
         } elseif (!self::is_allowed_feed_url($feed_url, $allow_insecure_http)) {
             $sources['signature_feed'] = ['status' => 'error', 'reason' => 'Feed URL must use https://'];
-        } elseif (!function_exists('wp_remote_get')) {
-            $sources['signature_feed'] = ['status' => 'skipped', 'reason' => 'wp_remote_get unavailable'];
+        } elseif (!$has_http) {
+            $sources['signature_feed'] = ['status' => 'skipped', 'reason' => 'wp_safe_remote_get unavailable'];
         } else {
             $fetch = self::fetch_url($feed_url, $feed_token);
             if (!$fetch['ok']) {
@@ -939,19 +998,7 @@ final class SignatureFeed {
                             $version = (string) $vbundle['version'];
                         }
                         if (!empty($vbundle['blocked_ips'])) {
-                            $existing_ips = self::get_feed_ips($dir);
-                            $merged_ips   = array_slice(
-                                array_values(array_unique(array_merge($existing_ips, (array) $vbundle['blocked_ips']))),
-                                0,
-                                self::MAX_IP_FEED_LINES
-                            );
-                            self::atomic_write(
-                                $dir . '/' . self::IP_BLOCKLIST_FILE,
-                                FileIntegrity::simd_encode([
-                                    'updated_at' => $now,
-                                    'ips'        => $merged_ips,
-                                ])
-                            );
+                            $bundle_ips = array_values((array) $vbundle['blocked_ips']);
                         }
                         $sources['signature_feed'] = [
                             'status'        => 'ok',
@@ -967,31 +1014,84 @@ final class SignatureFeed {
         }
 
         // 3. Newline-delimited IP / CIDR feed.
-        $ip_feed_url = trim((string) ($settings['ip_feed_url'] ?? ''));
+        $ip_feed_url       = trim((string) ($settings['ip_feed_url'] ?? ''));
+        $custom_ips        = [];
+        $custom_ip_feed_ok = false;
         if ('' === $ip_feed_url) {
             $sources['ip_feed'] = ['status' => 'skipped', 'reason' => 'not_configured'];
         } elseif (!self::is_allowed_feed_url($ip_feed_url, $allow_insecure_http)) {
             $sources['ip_feed'] = ['status' => 'error', 'reason' => 'IP feed URL must use https://'];
-        } elseif (!function_exists('wp_remote_get')) {
-            $sources['ip_feed'] = ['status' => 'skipped', 'reason' => 'wp_remote_get unavailable'];
+        } elseif (!$has_http) {
+            $sources['ip_feed'] = ['status' => 'skipped', 'reason' => 'wp_safe_remote_get unavailable'];
         } else {
             $fetch = self::fetch_url($ip_feed_url, $feed_token);
             if (!$fetch['ok']) {
                 $sources['ip_feed'] = ['status' => 'error', 'reason' => $fetch['error']];
             } else {
-                $ips = self::parse_ip_lines($fetch['body']);
-                self::atomic_write(
-                    $dir . '/' . self::IP_BLOCKLIST_FILE,
-                    FileIntegrity::simd_encode([
-                        'updated_at' => $now,
-                        'source_url' => $ip_feed_url,
-                        'ips'        => $ips,
-                    ])
-                );
+                $custom_ips        = self::parse_ip_lines($fetch['body']);
+                $custom_ip_feed_ok = true;
                 $sources['ip_feed'] = [
                     'status' => 'ok',
-                    'count'  => count($ips),
+                    'count'  => count($custom_ips),
                 ];
+            }
+        }
+
+        // 4. Keyless public IP blocklist feeds (Spamhaus DROP, Emerging Threats, Feodo, Blocklist.de).
+        $public_ips = [];
+        if (empty($settings['sync_public_ip_feeds'])) {
+            $sources['public_ip_feeds'] = ['status' => 'skipped', 'reason' => 'disabled'];
+        } elseif (!$has_http) {
+            $sources['public_ip_feeds'] = ['status' => 'skipped', 'reason' => 'wp_safe_remote_get unavailable'];
+        } else {
+            $pub_result  = ThreatIntel::fetch_public_ip_feeds(self::MAX_IP_FEED_LINES);
+            $pub_ips_raw = is_array($pub_result['ips'] ?? null) ? $pub_result['ips'] : [];
+            $pub_sources = is_array($pub_result['sources'] ?? null) ? $pub_result['sources'] : [];
+            foreach ($pub_ips_raw as $pub_ip) {
+                $cand = trim((string) $pub_ip);
+                if (self::is_valid_ip_or_cidr($cand)) {
+                    $public_ips[] = $cand;
+                }
+            }
+            $any_ok = false;
+            foreach ($pub_sources as $ps) {
+                if (!empty($ps['ok'])) {
+                    $any_ok = true;
+                    break;
+                }
+            }
+            $sources['public_ip_feeds'] = [
+                'status'  => ($any_ok || !empty($public_ips)) ? 'ok' : 'error',
+                'count'   => count($public_ips),
+                'sources' => $pub_sources,
+            ];
+            if ('error' === $sources['public_ip_feeds']['status']) {
+                $sources['public_ip_feeds']['reason'] = 'All public IP feeds failed';
+            }
+        }
+
+        if (!empty($bundle_ips) || $custom_ip_feed_ok || !empty($public_ips)) {
+            $merged_ips = array_merge($bundle_ips, $custom_ips, $public_ips);
+            if (!$custom_ip_feed_ok && empty($public_ips) && !empty($bundle_ips)) {
+                $merged_ips = array_merge(self::get_feed_ips($dir), $bundle_ips);
+            }
+            $merged_ips = array_slice(
+                array_values(array_unique($merged_ips)),
+                0,
+                self::MAX_IP_FEED_LINES
+            );
+            if (!empty($merged_ips) || ($custom_ip_feed_ok && empty($settings['sync_public_ip_feeds']))) {
+                $ip_payload = [
+                    'updated_at' => $now,
+                    'ips'        => $merged_ips,
+                ];
+                if ($custom_ip_feed_ok && '' !== $ip_feed_url) {
+                    $ip_payload['source_url'] = $ip_feed_url;
+                }
+                self::atomic_write(
+                    $dir . '/' . self::IP_BLOCKLIST_FILE,
+                    FileIntegrity::simd_encode($ip_payload)
+                );
             }
         }
 
@@ -1313,7 +1413,8 @@ final class SignatureFeed {
             rawurlencode($locale)
         );
 
-        $response = wp_remote_get($url, ['timeout' => 15]);
+        $http_get = function_exists('wp_safe_remote_get') ? 'wp_safe_remote_get' : '';
+        $response = $http_get($url, ['timeout' => 15]);
         if (function_exists('is_wp_error') && is_wp_error($response)) {
             return ['status' => 'error', 'reason' => $response->get_error_message()];
         }
@@ -1352,7 +1453,8 @@ final class SignatureFeed {
             ];
         }
 
-        $response = wp_remote_get($url, $args);
+        $http_get = function_exists('wp_safe_remote_get') ? 'wp_safe_remote_get' : '';
+        $response = $http_get($url, $args);
         if (function_exists('is_wp_error') && is_wp_error($response)) {
             return ['ok' => false, 'body' => '', 'error' => $response->get_error_message()];
         }
